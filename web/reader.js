@@ -7,10 +7,20 @@ const projectHeader =
   project && project !== "."
     ? { "X-Lumen-Project": "path=" + encodeURIComponent(project) }
     : {};
+const sharedKey = new URLSearchParams(location.hash.slice(1)).get("access");
+try {
+  if (sharedKey) sessionStorage.setItem("lumen:access", sharedKey);
+  const key = sharedKey || sessionStorage.getItem("lumen:access");
+  if (key) projectHeader["X-Lumen-Access"] = key;
+} catch {
+  if (sharedKey) projectHeader["X-Lumen-Access"] = sharedKey;
+}
+if (sharedKey)
+  history.replaceState(null, "", location.pathname + location.search);
 function localAPI(url, options = {}) {
   return fetch(
     url,
-    project
+    project || projectHeader["X-Lumen-Access"]
       ? { ...options, headers: { ...options.headers, ...projectHeader } }
       : options,
   );
@@ -1921,6 +1931,8 @@ async function index() {
   const finish = busy();
   try {
     const response = await localAPI("/api/files");
+    if (response.status === 401)
+      return message("Open the private link from the Lumen terminal.");
     if (!response.ok) throw Error();
     const incoming = response.headers.get("X-Workspace");
     if (workspace && workspace !== incoming) {

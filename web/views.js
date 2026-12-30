@@ -539,9 +539,30 @@
     image.onerror = () =>
       root.replaceChildren(node("p", "Image unavailable or unsupported"));
     const folder = new URLSearchParams(location.search).get("project");
-    image.src =
-      "/api/image?path=" +
-      encodeURIComponent(folder && folder !== "." ? folder + "/" + path : path);
+    const url = "/api/image?path=" + encodeURIComponent(path);
+    if (
+      typeof projectHeader !== "undefined" &&
+      projectHeader["X-Lumen-Access"]
+    ) {
+      localAPI(url)
+        .then((r) => {
+          if (!r.ok) throw Error();
+          return r.blob();
+        })
+        .then((blob) => {
+          const asset = URL.createObjectURL(blob);
+          const release = () => URL.revokeObjectURL(asset);
+          image.addEventListener("load", release, { once: true });
+          image.addEventListener("error", release, { once: true });
+          image.src = asset;
+        })
+        .catch(() => image.onerror());
+    } else
+      image.src =
+        "/api/image?path=" +
+        encodeURIComponent(
+          folder && folder !== "." ? folder + "/" + path : path,
+        );
     toolbar.append(size);
     stage.append(image);
     root.append(toolbar, stage);

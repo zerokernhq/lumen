@@ -1,0 +1,24 @@
+namespace lumen
+
+// Only bind to a specific local, private or carrier-grade NAT address. This
+// includes VPNs that allocate addresses from 100.64.0.0/10.
+pub fn private_address(host: str) -> Option<u32> {
+    let .Ok(ip) = try std.sys.Ipv4Addr.parse(host) else { return .None }
+    let n = ip.bits()
+    if (n >> 24) == 10 || (n >> 24) == 127 || (n >> 20) == 0xac1 ||
+       (n >> 16) == 0xc0a8 || (n >> 22) == 0x191 { return .Some(n) }
+    .None
+}
+
+pub fn shared_request(req: http.Request, access: str) -> bool {
+    // Only a data-free shell and fixed assets may load before authentication.
+    match req.route_id {
+        0 | 6 | 7 | 9 | 10 | 11 | 14 | 15 | 22 | 23 | 24 => return true
+        _ => {}
+    }
+    let .Some(supplied) = req.header("X-Lumen-Access") else { return false }
+    if supplied.len() != access.len() { return false }
+    let expected = std.text.into_bytes(access.clone())
+    let actual = std.text.into_bytes(supplied.clone())
+    std.crypto.ct_eq(expected.view_of(), actual.view_of())
+}

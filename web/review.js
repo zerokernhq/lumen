@@ -402,7 +402,7 @@ async function openPatch(label, readPatch, titleRequest, localCommit) {
     styles("diff");
     const [, fingerprint] = await Promise.all([
       load("diff"),
-      crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+      crypto.subtle?.digest("SHA-256", new TextEncoder().encode(text)),
     ]);
     if (mode !== "gitBtn" || gitRequest !== token || selected !== request)
       return;
@@ -412,7 +412,7 @@ async function openPatch(label, readPatch, titleRequest, localCommit) {
       label +
       ":" +
       Array.from(new Uint8Array(fingerprint)).join("-");
-    const saved = read(key, {});
+    const saved = fingerprint ? read(key, {}) : {};
     const checked = new Set(saved.checked || []);
     let active = saved.active || 0;
     const paths = patches.map((patch, i) => {
@@ -558,7 +558,7 @@ async function openPatch(label, readPatch, titleRequest, localCommit) {
       next.disabled = checked.size === paths.length;
       if (next.disabled) next.lastChild.textContent = "All reviewed";
       else next.lastChild.textContent = "Next unreviewed";
-      write(key, { checked: [...checked], active });
+      if (fingerprint) write(key, { checked: [...checked], active });
     }
     filterFiles.oninput = () => {
       for (const [i, choice] of choices.entries())

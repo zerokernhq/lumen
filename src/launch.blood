@@ -6,6 +6,7 @@ pub struct Launch {
     git: bool = false,
     edit: bool = false,
     pull: str = "",
+    share: str = "",
     checkout: bool = false,
     public_review: bool = false,
     agent: str = "",
@@ -31,6 +32,9 @@ pub fn launch_options() -> Option<Launch> needs { std.sys.Env, std.sys.Stdio } {
             options.browser = arg == "--open"
         } else if (arg == "--agent=codex" || arg == "--agent=claude") && options.agent.is_empty() {
             options.agent = arg[8..arg.len()].clone()
+        } else if arg.starts_with("--share=") && options.share.is_empty() {
+            options.share = arg[8..arg.len()].clone()
+            if private_address(options.share).is_none() { return .None }
         } else if arg.starts_with("--checkout=") && options.pull.is_empty() {
             let url = arg[11..arg.len()]
             if !(url.starts_with("https://github.com/") || url.starts_with("https://gitlab.com/")) || pull_endpoint(url).is_none() { return .None }
@@ -67,6 +71,7 @@ pub fn launch_options() -> Option<Launch> needs { std.sys.Env, std.sys.Stdio } {
         if options.checkout && options.target.is_empty() { options.target = "." }
         if options.workbench || (options.target.is_empty() && (options.git || options.edit)) { return .None }
     } else if options.target.is_empty() { options.workbench = true }
+    if !options.share.is_empty() && (options.workbench || options.git || options.edit || !options.pull.is_empty()) { return .None }
     if auto_open && !positional_port { options.browser = std.sys.Stdio.is_tty(1) }
     .Some(move options)
 }
@@ -139,18 +144,18 @@ pub fn resolve_target(target: str) -> Option<(str, str)> needs { std.sys.Fs } {
     .Some((move root, move query))
 }
 
-pub fn listen_local(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+pub fn listen_local(port: u16, address: u32) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
     if port > 0 {
         for i in 0u64..100u64 {
             let candidate = port.to_u64() + i
             if candidate > 65535 { break }
-            match try http.listen(candidate.to_u16()) {
+            match try http.listen_on(address, candidate.to_u16()) {
                 .Ok(fd) => return move fd,
                 .Err(err) => if err.kind != (std.sys.IoKind.Other { code: std.os.EADDRINUSE }) { fail err },
             }
         }
     }
-    http.listen(0)?
+    http.listen_on(address, 0)?
 }
 
 pub fn browser_command(url: str) -> Option<std.sys.Command> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
