@@ -131,7 +131,9 @@ Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26),
 
 Fork Lumen and open a pull request against `main` from a branch named `type/short-description`, such as `fix/file-history`. Use `feat`, `fix`, `docs`, `test`, `perf`, `refactor`, `ci`, `chore` or `improve` with a lowercase, hyphenated description.
 
-Use the [PR template](.github/pull_request_template.md) to explain the change, show how to preview it and report local test results or anything skipped. Reviewers can check the format from a trusted checkout of `main` with `gh pr view NUMBER --json headRefName,body | python3 scripts/check_pr.py`.
+Use the [PR template](.github/pull_request_template.md) to explain the change, show how to preview it and report local test results or anything skipped. To check a PR from a trusted checkout of `main`, run `gh pr view NUMBER --json headRefName,body | python3 scripts/check_pr.py`.
+
+Before merging, bring the branch up to date with `main`, resolve review threads and get [code owner](.github/CODEOWNERS) approval. The [branch rules](https://github.com/zerokernhq/lumen/rules?ref=refs%2Fheads%2Fmain) require the PR format check and the Linux, macOS and Windows builds. New commits dismiss prior approvals.
 
 ## Benchmarks
 
