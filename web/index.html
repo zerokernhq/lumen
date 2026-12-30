@@ -16,8 +16,8 @@
   </head>
   <body autocapitalize="off" autocorrect="off" spellcheck="false">
     <header>
-      <strong
-        ><span class="logo" aria-hidden="true"
+      <button id="filesBtn" aria-controls="files" aria-label="Toggle sidebar">
+        <span class="logo" aria-hidden="true"
           ><svg
             xmlns="http://www.w3.org/2000/svg"
             viewBox="0 0 32 32"
@@ -25,9 +25,10 @@
           >
             <path
               d="M2 3h5v26H2zM9 26 11 3l5 1-5 22zM12 26 21 6l4 3-11 18zM15 27l12-13 3 5-13 9zM18 29l12-6v6z"
-            /></svg></span
-        >Lumen</strong
-      >
+            /></svg
+        ></span>
+      </button>
+      <strong>Lumen</strong>
       <div class="rail">
         <div class="modes" role="group" aria-label="Workspace tools">
           <button
@@ -61,9 +62,6 @@
           Menu
         </button>
       </div>
-      <button id="filesBtn" data-icon="sidebar" title="Toggle files (Ctrl+B)">
-        Files
-      </button>
       <button id="back" data-icon="back" title="Back">Back</button>
       <button id="forward" data-icon="forward" title="Forward">Forward</button>
       <button id="quick" data-icon="search">Quick open<kbd>Ctrl P</kbd></button>

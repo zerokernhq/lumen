@@ -197,7 +197,6 @@ function message(text) {
   $("message").textContent = text;
 }
 const icons = {
-  sidebar: "sidebar-simple",
   split: "columns",
   back: "arrow-left",
   forward: "arrow-right",
@@ -237,6 +236,7 @@ for (const b of document.querySelectorAll("[data-icon]")) {
     b.textContent = "";
   b.prepend(glyph(icons[b.dataset.icon] || b.dataset.icon));
 }
+$("filesBtn").append(glyph("sidebar-simple", 22));
 $("access").prepend(glyph("lock-simple", 15));
 const selectTheme = setupThemes($("themeSelect"), (theme, light) => {
   $("themeBtn").replaceChildren(glyph(light ? "moon-stars" : "sun-dim"));
@@ -261,6 +261,8 @@ function syncPanels() {
   if (!left || (right && overlay))
     $("quick").setAttribute("aria-expanded", false);
   $("filesBtn").setAttribute("aria-expanded", left);
+  $("filesBtn").title =
+    (left ? "Hide" : "Show") + " sidebar (" + shortcut("Ctrl B") + ")";
   $("outlineBtn").setAttribute("aria-expanded", right);
   $("files").inert = !left || (overlay && right);
   $("outline").inert = !right;
@@ -289,8 +291,64 @@ for (const key of ["noFiles", "noOutline"])
 syncPanels();
 $("filesBtn").onclick = () => toggle("files", mobile, "noFiles");
 $("outlineBtn").onclick = () => toggle("outline", narrow, "noOutline");
-$("back").onclick = () => history.back();
-$("forward").onclick = () => history.forward();
+// Only traverse entries created by this reader. Browser history also includes
+// the project picker and pages from outside the workspace.
+const visits = [];
+let visit = -1,
+  sequence = 0;
+history.scrollRestoration = "manual";
+function updateNavigation() {
+  for (const [id, delta, key] of [
+    ["back", -1, "←"],
+    ["forward", 1, "→"],
+  ]) {
+    const target = visit >= 0 && visits[visit + delta];
+    const control = $(id);
+    control.disabled = !target;
+    control.title =
+      (delta < 0 ? "Back" : "Forward") +
+      (target ? " to " + target.path : "") +
+      " (" +
+      shortcut("Alt " + key) +
+      ")";
+    control.onclick = () => {
+      if (!target) return;
+      $("back").disabled = $("forward").disabled = true;
+      history.go(delta);
+    };
+  }
+}
+function readerScroll() {
+  return { top: viewer.scrollTop, left: viewer.scrollLeft };
+}
+function saveViewport() {
+  if (visits[visit] && !viewer.hidden && loaded) {
+    visits[visit].scroll = readerScroll();
+  }
+}
+function visitFile(path, line, push) {
+  if (visits[visit]?.path === path) return;
+  saveViewport();
+  const entry = { path, id: performance.timeOrigin + ":" + ++sequence };
+  if (push && visit >= 0) {
+    visits.length = visit + 1;
+    visits.push(entry);
+    visit++;
+    history.pushState(entry.id, "", fileURL(path, line));
+    // Bound the trail independently of the number of files opened.
+    if (visits.length > 32) {
+      visits.shift();
+      visit--;
+    }
+  } else {
+    visits.length = 0;
+    visits.push(entry);
+    visit = 0;
+    history.replaceState(entry.id, "", fileURL(path, line));
+  }
+  updateNavigation();
+}
+updateNavigation();
 function revealPanel() {
   if (mobile.matches) panels("files");
   else {
@@ -420,6 +478,9 @@ function closeTab(path) {
     loaded = false;
     revision = "";
     history.replaceState(null, "", fileURL());
+    visits.length = 0;
+    visit = -1;
+    updateNavigation();
     sourceView();
     $("symbols").replaceChildren();
     $("path").replaceChildren();
@@ -1068,7 +1129,7 @@ function jump(i) {
   if (file) {
     positions.set(file, current + 1);
     const url = fileURL(file, current + 1);
-    if (location.search !== url) history.replaceState(null, "", url);
+    if (location.search !== url) history.replaceState(history.state, "", url);
   }
   render(true);
   if (extra) {
@@ -1777,6 +1838,12 @@ function commands() {
           ["Previous open note", "Shift F8", () => nextNote(true), "arrow-up"],
         ]
       : []),
+    ...(tabs.length > 1
+      ? [
+          ["Previous tab", "Alt [", () => switchTab(-1), "caret-left"],
+          ["Next tab", "Alt ]", () => switchTab(1), "caret-right"],
+        ]
+      : []),
     ["Close tab", "Alt W", () => closeTab(file), "x"],
     ...(!mobile.matches
       ? [
@@ -1816,6 +1883,8 @@ function commands() {
       : []),
     ["Quick open", "Ctrl P", $("quick")],
     ["Toggle sidebar", "Ctrl B", $("filesBtn")],
+    ...($("back").disabled ? [] : [["Go back", "Alt ←", $("back")]]),
+    ...($("forward").disabled ? [] : [["Go forward", "Alt →", $("forward")]]),
     [
       "Search workspace",
       "Ctrl Shift F",
@@ -1874,6 +1943,11 @@ commandPanel.onkeydown = (e) => {
         : (i + (e.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
   items[target].focus();
 };
+function switchTab(delta) {
+  if (tabs.length < 2) return;
+  const path = tabs[(tabs.indexOf(file) + delta + tabs.length) % tabs.length];
+  openFile(path, positions.get(path) || 1, true);
+}
 window.onkeydown = (e) => {
   if (
     e.isComposing ||
@@ -1940,6 +2014,18 @@ window.onkeydown = (e) => {
       return;
     }
   }
+  if (
+    e.altKey &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.shiftKey &&
+    (key === "arrowleft" || key === "arrowright") &&
+    !e.target.matches("input, textarea, select, [contenteditable]")
+  ) {
+    e.preventDefault();
+    if (!e.repeat) $(key === "arrowleft" ? "back" : "forward").click();
+    return;
+  }
   const inReview = !$("reviewHead").hidden;
   if (
     !inReview &&
@@ -1968,14 +2054,7 @@ window.onkeydown = (e) => {
     if (k === "w") closeTab(file);
     else if (k === "n" || k === "e") addNote();
     else if (k === "f") fold();
-    else if (tabs.length) {
-      const path =
-        tabs[
-          (tabs.indexOf(file) + (k === "]" ? 1 : -1) + tabs.length) %
-            tabs.length
-        ];
-      openFile(path, positions.get(path) || 1, true);
-    }
+    else switchTab(k === "]" ? 1 : -1);
     return;
   }
   if (!e.metaKey && !e.ctrlKey) return;
@@ -2048,7 +2127,7 @@ async function openFile(path, line = 1, push = false, restore = null) {
   const data = boot && JSON.parse(boot.textContent);
   boot?.remove();
   const cached = data?.path === path ? data : null;
-  if (push) history.pushState(null, "", fileURL(path));
+  visitFile(path, line, push);
   file = path;
   revision = "";
   loaded = false;
@@ -2170,7 +2249,11 @@ async function openFile(path, line = 1, push = false, restore = null) {
     jump(selected);
     loaded = true;
     drawMap();
-    if (restore !== null) viewer.scrollTop = restore;
+    if (restore !== null) {
+      viewer.scrollTop = restore.top;
+      render();
+      viewer.scrollLeft = restore.left;
+    }
     if (find.value) search();
     requestAnimationFrame(() => {
       setTimeout(() => {
@@ -2190,8 +2273,17 @@ async function openFile(path, line = 1, push = false, restore = null) {
   }
 }
 function locationFile() {
+  saveViewport();
+  visit = visits.findIndex((entry) => entry.id === history.state);
+  updateNavigation();
   const q = new URLSearchParams(location.search);
-  if (q.get("path")) openFile(q.get("path"), parseInt(q.get("line"), 10) || 1);
+  if (q.get("path"))
+    openFile(
+      q.get("path"),
+      parseInt(q.get("line"), 10) || 1,
+      false,
+      visits[visit]?.scroll,
+    );
   else if (file) closeTab(file);
 }
 window.onpopstate = locationFile;
@@ -2345,7 +2437,7 @@ async function index() {
 }
 $("refresh").onclick = () => {
   index();
-  if (file) openFile(file, current + 1, false, viewer.scrollTop);
+  if (file) openFile(file, current + 1, false, readerScroll());
   if (mode === "gitBtn") showGit();
 };
 let checking = false;
@@ -2374,7 +2466,7 @@ async function checkFile() {
     }
     if (stamp !== revision) {
       notify("Source changed · reloading");
-      openFile(file, current + 1, false, viewer.scrollTop);
+      openFile(file, current + 1, false, readerScroll());
     }
   } catch {
     notify("Server unavailable");
