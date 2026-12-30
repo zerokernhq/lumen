@@ -16,6 +16,12 @@ BINARY = Path("lumen.exe" if os.name == "nt" else "lumen").resolve()
 
 
 class Launch(unittest.TestCase):
+    def test_release_version(self):
+        result = subprocess.run([BINARY, "--version"], capture_output=True, text=True,
+                                timeout=5, check=True)
+        self.assertRegex(result.stdout, r"^lumen [0-9]+\.[0-9]+\.[0-9]+\n\Z")
+        self.assertFalse(result.stderr)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(cleanup_workspace, temp)
