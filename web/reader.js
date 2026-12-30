@@ -746,6 +746,142 @@ function remap() {
   }
   resetLayout();
 }
+function lineLabel(note) {
+  return note.line + (note.endLine > note.line ? "–" + note.endLine : "");
+}
+
+let selectedSource;
+const sourceActions = element("div", "");
+sourceActions.id = "sourceActions";
+const selectionLabel = element("span", "");
+const dismissSelection = button("", () => {
+  showSelection(null);
+  viewer.focus();
+});
+dismissSelection.setAttribute("aria-label", "Clear selection");
+dismissSelection.append(glyph("x", 16));
+const copySource = button("Copy", async () => {
+  try {
+    await navigator.clipboard.writeText(selectedText());
+    notify("Code copied");
+  } catch {
+    notify("Clipboard unavailable");
+  }
+});
+copySource.title = shortcut("Ctrl C");
+sourceActions.append(dismissSelection, selectionLabel, copySource);
+$("tools").prepend(sourceActions);
+$("noteBtn").append(element("span", "Note"));
+$("tools").addEventListener("mousedown", (e) => {
+  if (selectedSource) e.preventDefault();
+});
+
+function showSelection(next) {
+  if (!next && !selectedSource) return;
+  if (!next && selectedSource.range && rows.contains(getSelection().anchorNode))
+    getSelection().removeAllRanges();
+  if (
+    next?.range &&
+    selectedSource?.line === next.line &&
+    selectedSource.endLine === next.endLine
+  ) {
+    selectedSource = next;
+    return;
+  }
+  selectedSource = next;
+  $("tools").classList.toggle("selecting", !!next);
+  if (next) selectionLabel.textContent = "L" + lineLabel(next);
+  for (const row of rows.children)
+    row.classList.toggle("inSelection", includesRow(next, +row.dataset.index));
+}
+function includesRow(selection, index) {
+  return (
+    !!selection && index >= selection.line - 1 && index < selection.endLine
+  );
+}
+function selectLines(anchor, index) {
+  jump(index);
+  viewer.focus({ preventScroll: true });
+  showSelection({
+    anchor,
+    line: Math.min(anchor, current) + 1,
+    endLine: Math.max(anchor, current) + 1,
+  });
+}
+function sourceRow(node) {
+  return (
+    node.nodeType === Node.TEXT_NODE ? node.parentElement : node
+  ).closest?.("#rows .line");
+}
+document.addEventListener("selectionchange", () => {
+  const sel = getSelection();
+  if (!sel.isCollapsed && sel.rangeCount && !viewer.hidden && loaded) {
+    const range = sel.getRangeAt(0);
+    const first = sourceRow(range.startContainer);
+    const last = sourceRow(range.endContainer);
+    if (first && last)
+      return showSelection({
+        line: +first.dataset.index + 1,
+        endLine: +last.dataset.index + 1,
+        range,
+      });
+  }
+  if (selectedSource?.range) showSelection(null);
+});
+// DOM selections also span gutter buttons and syntax spans. Read the actual
+// source between the two character offsets, including empty and folded lines.
+function selectedText() {
+  const { line, endLine, range } = selectedSource;
+  const block = lines.slice(line - 1, endLine);
+  if (range) {
+    const offset = (node, pos) => {
+      const code = sourceRow(node).querySelector("code");
+      const prefix = document.createRange();
+      prefix.selectNodeContents(code);
+      if (!code.contains(node))
+        return prefix.comparePoint(node, pos) < 0 ? 0 : code.textContent.length;
+      prefix.setEnd(node, pos);
+      return prefix.toString().length;
+    };
+    block[block.length - 1] = block
+      .at(-1)
+      .slice(0, offset(range.endContainer, range.endOffset));
+    block[0] = block[0].slice(offset(range.startContainer, range.startOffset));
+  }
+  return block.join("\n");
+}
+viewer.addEventListener("copy", (e) => {
+  if (!selectedSource || !e.clipboardData) return;
+  e.clipboardData.setData("text/plain", selectedText());
+  e.preventDefault();
+});
+viewer.addEventListener("keydown", (e) => {
+  if (
+    e.shiftKey &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    ["ArrowDown", "ArrowUp"].includes(e.key) &&
+    loaded &&
+    lines.length
+  ) {
+    e.preventDefault();
+    selectLines(
+      selectedSource?.anchor ?? current,
+      current + (e.key === "ArrowDown" ? 1 : -1),
+    );
+  }
+});
+rows.addEventListener("click", (e) => {
+  if (
+    e.target.closest("code") &&
+    selectedSource &&
+    !selectedSource.range &&
+    getSelection().isCollapsed
+  )
+    showSelection(null);
+});
+
 function render(force = false) {
   const first = Math.max(0, rowAt(viewer.scrollTop) - 8);
   const end = Math.min(
@@ -786,18 +922,40 @@ function render(force = false) {
         text.slice(hit.pos + hit.length),
       );
     } else paint(code, lines[i]);
-    const number = button(i + 1, () => jump(i));
+    if (includesRow(selectedSource, i)) row.classList.add("inSelection");
+    const number = button(i + 1, (event) => {
+      const touch = event.pointerType === "touch" || mobile.matches;
+      if (
+        event.shiftKey ||
+        (touch && (!note || selectedSource?.anchor != null))
+      )
+        return selectLines(
+          selectedSource?.anchor ?? (event.shiftKey ? current : i),
+          i,
+        );
+      jump(i);
+      viewer.focus({ preventScroll: true });
+      if (note) editNote(note);
+    });
+    number.title = "Select line · Shift-click to extend";
     const note = notes.find(
       (n) => !n.patch && n.path === file && n.line === i + 1,
     );
     if (note) {
       if (!note.resolved) number.className = "annotated";
-      number.onclick = () => {
-        jump(i);
-        editNote(note);
-      };
       number.title = note.text;
     }
+    if (
+      notes.some(
+        (n) =>
+          !n.patch &&
+          !n.resolved &&
+          n.path === file &&
+          n.line <= i &&
+          n.endLine >= i + 1,
+      )
+    )
+      row.classList.add("noteRange");
     markSymbol?.(i, number);
     row.append(number, code);
     if (folded.has(i)) {
@@ -892,6 +1050,7 @@ function formatCount(n) {
   return n < 1000 ? String(n) : String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 function jump(i) {
+  showSelection(null);
   if (!lines.length) return;
   current = Math.max(0, Math.min(lines.length - 1, i));
   for (const [start, end] of folded)
@@ -944,6 +1103,7 @@ async function fold() {
 }
 $("foldBtn").onclick = fold;
 function sourceView() {
+  showSelection(null);
   document.body.classList.remove("reviewing");
   refreshReview = returnToPatch = null;
   $("reviewHead").replaceChildren();
@@ -1209,7 +1369,7 @@ function showNotes() {
         (note.patch ? "Patch · " : "") +
         note.path +
         ":" +
-        note.line +
+        lineLabel(note) +
         " · " +
         note.text,
       () =>
@@ -1310,7 +1470,11 @@ function editNote(note, context) {
   const location = element("div", "", "noteLocation");
   const path = element("span", note.path);
   path.title = note.path;
-  location.append(fileIcon(note.path), path, element("b", "L" + note.line));
+  location.append(
+    fileIcon(note.path),
+    path,
+    element("b", "L" + lineLabel(note)),
+  );
   const area = element("textarea", "");
   area.value = note.text;
   area.maxLength = 4000;
@@ -1402,9 +1566,11 @@ function editNote(note, context) {
           ? "Preview the matching local lines before sending this note to " +
             agent +
             "."
-          : "Sends this note, file path and up to 61 lines to " +
-            agent +
-            ". Review before applying.",
+          : note.endLine > note.line + 30
+            ? "Only the first 31 selected lines fit the agent context. Select a shorter range to send it in full."
+            : "Sends this note, file path and up to 61 lines to " +
+              agent +
+              ". Review before applying.",
       "agentHint",
     );
     ask.disabled = !!proposal;
@@ -1425,12 +1591,19 @@ function addNote() {
   if (!$("reviewHead").hidden)
     return notify("Select a line number in the diff to add a review note");
   if (!workspace || !lines.length) return notify("Open source first");
+  const { line, endLine } = selectedSource || { line: current + 1 };
+  showSelection(null);
   editNote(
     notes.find(
-      (n) => !n.patch && n.path === file && n.line === current + 1,
+      (n) =>
+        !n.patch &&
+        n.path === file &&
+        n.line === line &&
+        (!endLine || (n.endLine || n.line) === endLine),
     ) || {
       path: file,
-      line: current + 1,
+      line,
+      ...(endLine > line ? { endLine } : {}),
       ...(editable ? { revision } : {}),
       text: "",
     },
@@ -1728,6 +1901,7 @@ window.onkeydown = (e) => {
     commandPanel.hidePopover();
   }
   if (e.key === "Escape") {
+    if (selectedSource) return dismissSelection.click();
     if ($("quick").getAttribute("aria-expanded") === "true")
       return $("quick").click();
     panels();

@@ -1,0 +1,61 @@
+#rows code::selection,
+#rows code *::selection {
+  background: color-mix(in srgb, var(--accent) 34%, var(--bg));
+  color: var(--fg);
+}
+#rows .inSelection {
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg));
+}
+#rows .inSelection > button:first-child {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+  color: var(--accent);
+  border-radius: 0;
+}
+#rows .annotated,
+#rows .noteRange > button:first-child {
+  box-shadow: inset 3px 0 var(--gold);
+}
+#sourceActions,
+#noteBtn span,
+#tools.selecting > :not(#sourceActions, #noteBtn) {
+  display: none;
+}
+#tools.selecting #sourceActions,
+#tools.selecting #noteBtn span {
+  display: flex;
+  align-items: center;
+}
+#sourceActions {
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+}
+#sourceActions span {
+  flex: 1;
+  font: 12px var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent);
+}
+#tools.selecting #noteBtn {
+  color: var(--bg);
+  background: var(--accent);
+  font-weight: 600;
+  gap: 5px;
+}
+#tools.selecting #noteBtn:hover {
+  opacity: 0.9;
+}
+#sourceActions button {
+  color: var(--fg);
+  justify-content: center;
+  min-width: 32px;
+  min-height: 30px;
+}
+@media (max-width: 720px) {
+  #sourceActions button {
+    min-width: 40px;
+    min-height: 38px;
+  }
+}
