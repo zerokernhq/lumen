@@ -6,6 +6,7 @@
 <p align="center">
   <a href="https://github.com/zerokernhq/lumen/actions/workflows/ci.yml"><img src="https://github.com/zerokernhq/lumen/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
   <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26"><img src="https://img.shields.io/badge/Blood-0.0.26-d65d52" alt="Blood 0.0.26"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-383b42" alt="MIT license"></a>
   <a href="#benchmarks"><img src="https://img.shields.io/badge/Linux_x64-2.43_MB-ffcf68" alt="Linux x64 executable size 2.43 MB"></a>
   <img src="https://img.shields.io/badge/Linux_%C2%B7_macOS_%C2%B7_Windows-383b42" alt="Linux, macOS and Windows">
 </p>
@@ -29,25 +30,6 @@ Invoke-RestMethod https://raw.githubusercontent.com/zerokernhq/lumen/main/script
 ```
 
 From any project folder, run `lumen .` to open your browser. Press `Ctrl+C` in the terminal to stop the server. New terminals inherit the command automatically.
-
-<details>
-<summary>Installing from a private repository</summary>
-
-Sign in with [GitHub CLI](https://cli.github.com/) using `gh auth login` and run the command for your platform.
-
-**Windows x64 · PowerShell**
-
-```powershell
-gh api -H 'Accept: application/vnd.github.raw' repos/zerokernhq/lumen/contents/scripts/install.ps1 | Out-String | Invoke-Expression
-```
-
-**macOS Apple Silicon and Linux x64 · Bash or Zsh**
-
-```sh
-(set -o pipefail; gh api -H 'Accept: application/vnd.github.raw' repos/zerokernhq/lumen/contents/scripts/install.sh | sh) && export PATH="$HOME/.local/bin:$PATH"
-```
-
-</details>
 
 <details>
 <summary>Offline installation and signature verification</summary>
@@ -91,14 +73,14 @@ Lumen opens your browser on `127.0.0.1:7878` or the next free port. Use `--no-op
 
 Run `lumen . --lsp` in a trusted project. Use `F12` for definitions, `Shift F12` for references and the command menu for hover, callers and diagnostics. Lumen starts the installed language server on demand, including `blood lsp` for Blood files up to 2 MiB. Set `LUMEN_LSP` to override discovery with an absolute executable path. Language servers can run project code.
 
-To read from a phone on a trusted network or VPN, run `lumen . --share=192.168.1.10 --no-open` with your computer’s private IPv4 address. Open the entire printed link. Anyone with the key can read the directory. HTTP is unencrypted. Stop the process to revoke access. Editing, Git, agents and language servers are disabled while sharing.
+To read from a phone on a trusted network or VPN, run `lumen . --share=192.168.1.10 --no-open` with your computer’s local IPv4 address. Open the entire printed link. Anyone with the key can read the directory. HTTP is unencrypted. Stop the process to revoke access. Editing, Git, agents and language servers are disabled while sharing.
 
 </details>
 
 <details>
 <summary>Checkouts, publishing and Git operations</summary>
 
-Use `--pr=URL` or `--mr=URL` for a private patch with `gh` or `glab`. Run `lumen . --checkout=URL` in a trusted clone whose origin matches the GitHub PR or GitLab.com MR. Lumen checks for revision changes during hosted diff downloads. For checkouts, it fetches missing revisions and reuses a clean detached worktree for that commit. Existing edits are preserved. Use `git worktree list` and `git worktree remove PATH` when finished.
+For reviews that require authentication, use `--pr=URL` with `gh` or `--mr=URL` with `glab`. Run `lumen . --checkout=URL` in a trusted clone whose origin matches the GitHub PR or GitLab.com MR. Lumen checks for revision changes during hosted diff downloads. For checkouts, it fetches missing revisions and reuses a clean detached worktree for that commit. Existing edits are preserved. Use `git worktree list` and `git worktree remove PATH` when finished.
 
 The review panel prepares terminal commands. Each command previews the target and prints a confirmation value. Check the preview before repeating the command with that value.
 

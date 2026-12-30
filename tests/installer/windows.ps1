@@ -32,7 +32,7 @@ try {
     $archive = Join-Path $root 'download.zip'
     gh release download v0.1.1 -R zerokernhq/lumen -p lumen-windows-x86_64.zip -O $archive
     if ($LASTEXITCODE -ne 0) { throw 'Could not fetch offline archive' }
-    # Exercise the public download without a GitHub CLI or repository visibility change.
+    # Exercise the public download without GitHub CLI.
     & {
         function gh { throw 'Public installation used the GitHub CLI' }
         function Invoke-WebRequest {

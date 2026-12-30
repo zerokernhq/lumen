@@ -18,8 +18,7 @@ if sh scripts/install.sh "$root/bad.zip"; then exit 1; fi
 test ! -e "$HOME/.local/bin/lumen"
 test "$(cat "$profile")" = '# existing settings'
 
-# The public installer must be able to run without GitHub CLI. Serve a real
-# release ZIP at the expected public URL, even while the repository is private.
+# Serve a real release ZIP at the expected URL without relying on GitHub CLI.
 version=v0.1.1
 asset="lumen-$platform.zip"
 if [ "$#" -eq 1 ]; then
@@ -55,7 +54,7 @@ cp "$profile" "$root/first"
 if [ "$#" -eq 1 ]; then
     sh scripts/install.sh "$archive"
 else
-    # Also exercise the actual release URL, including private 404 fallback.
+    # Exercise the live release URL and the authenticated fallback.
     sh < scripts/install.sh
 fi
 cmp "$profile" "$root/first"

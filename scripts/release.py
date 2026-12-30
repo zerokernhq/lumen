@@ -45,7 +45,7 @@ def collect(run_id, destination):
             raise ValueError(f"Artifact digest mismatch for {name}")
         binary = "lumen.exe" if name == "lumen-windows-x86_64" else "lumen"
         with zipfile.ZipFile(io.BytesIO(data)) as bundle:
-            files = {binary, "licenses/Pele.txt", "licenses/Phosphor.txt"}
+            files = {binary, "LICENSE", "licenses/Pele.txt", "licenses/Phosphor.txt"}
             if (sorted(bundle.namelist()) != sorted(files)
                     or not bundle.getinfo(binary).file_size or bundle.testzip()):
                 raise ValueError(f"Invalid archive for {name}")
