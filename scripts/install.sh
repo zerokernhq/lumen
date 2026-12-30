@@ -4,17 +4,17 @@ set -eu
 
 fail() { printf 'Lumen: %s\n' "$*" >&2; exit 1; }
 
-version=v0.1.1
+version=v0.1.2
 case "$(uname -s)-$(uname -m)" in
     Linux-x86_64)
         platform=linux-x86_64
-        digest=791d41012c2117d71bf1392d9c9dced603a347a6ccea9339a87d553a773fa911 ;;
+        digest=9b9da5d1f0ff1cd606fa30be063ae92e13865282e2761ea3fcb6f36e151e6457 ;;
     Darwin-arm64|Darwin-x86_64)
         # An Apple Silicon Mac may be running a translated terminal.
         [ "$(uname -m)" = arm64 ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] ||
             fail 'This build requires Apple Silicon.'
         platform=macos-arm64
-        digest=95f1006f39b3750e789f267eee913bf4b3a3244d18201455c11fc1a3112c686e ;;
+        digest=8b880b0e7236a0f28e3791b648c3b95fe2ea858a58a0a057ec4bc669233deb54 ;;
     *) fail 'Supported platforms are Linux x64 and macOS on Apple Silicon.' ;;
 esac
 [ "$#" -le 1 ] || fail 'Expected at most one local ZIP path.'
