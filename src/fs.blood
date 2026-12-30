@@ -138,14 +138,25 @@ pub fn collect(root: Root, prefix: str, depth: u64, mut paths: Vec<str>, mut bud
     walk(dir, prefix, depth, mut paths, mut budget)
 }
 
-pub fn project_names(root: Root) -> Vec<str> needs { std.os.Libc } fails { std.sys.IoError } {
+@derive(std.Json)
+pub struct Project { name: str, git: bool }
+
+priv fn repository(dir: std.os.DirFd, name: str) -> bool needs { std.os.Libc } {
+    let .Ok(child) = try dir.open_dir_at_nofollow(name) else { return false }
+    defer std.os.DirFd.close_quiet(move child)
+    let .Ok(marker) = try child.fstatat_bytes(".git", std.os.AT_SYMLINK_NOFOLLOW) else { return false }
+    let info = std.sys.stat_meta(marker)
+    info.kind == .Dir || info.kind == .File
+}
+
+pub fn project_names(root: Root) -> Vec<Project> needs { std.os.Libc } fails { std.sys.IoError } {
     let dir = checked_root(root)?
     defer std.os.DirFd.close_quiet(move dir)
-    let names: Vec<str> = []
+    let names: Vec<Project> = []
     let entries = dir.list_dir() ?? []
     for entry in entries {
         if entry.kind == .Dir && visible(entry.name) {
-            names.push(entry.name.clone())
+            names.push(Project { name: entry.name.clone(), git: repository(dir, entry.name) })
         }
     }
     names

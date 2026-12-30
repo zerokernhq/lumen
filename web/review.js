@@ -344,6 +344,7 @@ $("patchInput").onchange = async (e) => {
 };
 async function openInitialReview() {
   if (
+    publicReview ||
     pullURL.startsWith("https://codeberg.org/") ||
     pullURL.startsWith("https://bitbucket.org/")
   ) {

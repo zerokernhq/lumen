@@ -6,6 +6,7 @@ pub struct Launch {
     git: bool = false,
     edit: bool = false,
     pull: str = "",
+    public_review: bool = false,
     agent: str = "",
     browser: bool = false,
     workbench: bool = false,
@@ -35,6 +36,8 @@ pub fn launch_options() -> Option<Launch> needs { std.sys.Env, std.sys.Stdio } {
             has_target = true
             if arg.starts_with("https://") {
                 if !options.pull.is_empty() { return .None }
+                if pull_endpoint(arg).is_none() { return .None }
+                options.public_review = true
                 options.pull = move arg
             } else { options.target = move arg }
         } else if !has_port {

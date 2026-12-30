@@ -46,9 +46,11 @@ class Projects(unittest.TestCase):
             conn.close()
 
     def test_isolated_folders_and_stale_writes(self):
+        (self.root / "one" / ".git").mkdir()
         self.start("--workbench", "--edit")
         names, _ = self.request("/api/projects")
-        self.assertCountEqual(json.loads(names), ["one", "two spaces"])
+        self.assertEqual({item["name"]: item["git"] for item in json.loads(names)},
+                         {"one": True, "two spaces": False})
         keys = []
         for project in ["one", "two spaces"]:
             files, headers = self.request("/api/files", project)

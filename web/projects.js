@@ -142,7 +142,7 @@ async function list() {
       signal: controller.signal,
     });
     if (!response.ok) throw Error();
-    const names = await response.json();
+    const projects = await response.json();
     if (controller.signal.aborted) return;
     byId("location").textContent = prefix || "Folders";
     if (parent) {
@@ -152,17 +152,25 @@ async function list() {
       up.append("Parent folder");
       folders.append(up);
     }
-    const matches = names
-      .filter((name) => name.toLowerCase().includes(query))
+    const matches = projects
+      .filter(({ name }) => name.toLowerCase().includes(query))
       .sort(
-        (a, b) =>
+        ({ name: a }, { name: b }) =>
           Number(b.toLowerCase().startsWith(query)) -
             Number(a.toLowerCase().startsWith(query)) || a.localeCompare(b),
       );
     const chunk = () => {
-      for (const name of matches.slice(options.length, options.length + 100)) {
+      for (const { name, git } of matches.slice(
+        options.length,
+        options.length + 100,
+      )) {
         const path = prefix + name;
         const line = row(path, name);
+        if (git) {
+          const tag = document.createElement("small");
+          tag.textContent = "Git";
+          line.append(tag);
+        }
         line.append(
           action("Browse " + name, "caret-right", () => browse(path)),
         );
@@ -204,7 +212,9 @@ field.onkeydown = (e) => {
   } else if (["ArrowUp", "ArrowDown"].includes(e.key) && options.length) {
     e.preventDefault();
     select(
-      (choice + (e.key === "ArrowDown" ? 1 : -1) + options.length) %
+      ((choice < 0 && e.key === "ArrowUp" ? 0 : choice) +
+        (e.key === "ArrowDown" ? 1 : -1) +
+        options.length) %
         options.length,
     );
   }

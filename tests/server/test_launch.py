@@ -42,6 +42,13 @@ class Launch(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_positional_public_review_needs_no_cli_or_local_files(self):
+        self.start("https://github.com/example/project/pull/123", "--no-open", "--port=0",
+                   LUMEN_GH=str(self.root / "absent"))
+        self.assertEqual(json.loads(self.request("/api/files")), [])
+        self.request("/api/file?path=src/example.py", 403)
+        self.request("/api/projects", 403)
+
     def test_relative_file_line_and_port_zero(self):
         self.start("--no-open", "--port", "0", f"src/{self.source.name}:2:5")
         self.assertEqual(parse_qs(self.parsed.query), {"path": ["src/" + self.source.name], "line": ["2"]})

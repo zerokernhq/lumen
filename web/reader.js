@@ -110,6 +110,7 @@ let mode = "browse",
   visible = null,
   ranges = null;
 let stopSearch,
+  publicReview = false,
   pullURL = "",
   gitEnabled = false,
   changes = new Map(),
@@ -1951,6 +1952,7 @@ async function index() {
     }
     const firstVisit = !workspace && !file;
     workspace = incoming;
+    publicReview = response.headers.get("X-Public-Review") === "true";
     pullURL = response.headers.get("X-Pull") || "";
     $("pullBtn").hidden = !pullURL;
     $("pullBtn").textContent = pullURL.startsWith("https://gitlab.com/")

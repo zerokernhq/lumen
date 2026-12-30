@@ -95,7 +95,7 @@ priv fn file_response(dir: Root, req: http.Request) -> http.Response needs { std
     read_source(dir, query.path, req.route_id.to_u64()) ?? http.Response.text(404, "Cannot read file (16 MiB maximum)")
 }
 
-priv struct ProjectMode { git: bool, edit: bool, pull: str, agent: str, review_only: bool, workbench: bool }
+priv struct ProjectMode { git: bool, edit: bool, pull: str, agent: str, review_only: bool, public_review: bool, workbench: bool }
 
 priv fn scoped_response(root: Root, scope: str, req: http.Request, mode: ProjectMode, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>) -> http.Response needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } fails { std.sys.IoError } {
     let .Ok(query) = try http.parse_query<FileQuery>(scope) else { return http.Response.status(404) }
@@ -122,6 +122,7 @@ priv fn project_response(root: Root, workspace: str, req: http.Request, mode: Pr
             http.Response.json(200, paths)
                 .with_header("X-Workspace", workspace)
                 .with_header("X-Pull", mode.pull)
+                .with_header("X-Public-Review", if mode.public_review { "true" } else { "false" })
                 .with_header("X-Agent", mode.agent)
                 .with_header("X-Edit", if mode.edit { "true" } else { "false" })
                 .with_header("X-Index-Limit", if budget == 0 { "true" } else { "false" })
@@ -141,7 +142,7 @@ priv fn project_response(root: Root, workspace: str, req: http.Request, mode: Pr
     }
 }
 
-priv layer Reader(root: Root, host: str, workspace: str, git: bool, edit: bool, pull: str, patch: str, review_title: str, agent: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>, review_only: bool, workbench: bool): http.App needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } {
+priv layer Reader(root: Root, host: str, workspace: str, git: bool, edit: bool, pull: str, patch: str, review_title: str, agent: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>, review_only: bool, public_review: bool, workbench: bool): http.App needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, "/api/files", 1)?
@@ -183,7 +184,7 @@ priv layer Reader(root: Root, host: str, workspace: str, git: bool, edit: bool, 
         }
         let scope = req.header("X-Lumen-Project") ?? ""
         if !workbench && (!scope.is_empty() || req.route_id == 21) { return http.Response.status(403) }
-        let mode = ProjectMode { git: git, edit: edit, pull: pull.clone(), agent: agent.clone(), review_only: review_only, workbench: workbench }
+        let mode = ProjectMode { git: git, edit: edit, pull: pull.clone(), agent: agent.clone(), review_only: review_only, public_review: public_review, workbench: workbench }
         let response = match req.route_id {
             6 => http.Response.ok(views_js()).with_content_type("text/javascript; charset=utf-8")
             7 => http.Response.ok(views_css()).with_content_type("text/css; charset=utf-8")
@@ -263,7 +264,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
             std.sys.Stdio.eprintln("Cannot verify workspace identity")
             return 2
         }
-        let patch = if pull.is_empty() { "" } else {
+        let patch = if options.public_review || pull.is_empty() { "" } else {
             let fetch = pull_patch(pull)
             match move fetch {
                 .Ok(data) => data,
@@ -273,7 +274,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
                 }
             }
         }
-        let title = if pull.is_empty() { "" } else { pull_title(pull) }
+        let title = if options.public_review || pull.is_empty() { "" } else { pull_title(pull) }
         let jobs = std.sync.Channel.new<Job>(1)
         defer jobs.release()
         let pending = std.sync.Shared.new_mutex<Pending>(start_pending())
@@ -286,7 +287,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         let host = "127.0.0.1:$port"
         let url = "http://$host/$query"
         std.sys.Stdio.write_out("$url\n")?
-        provide { Reader(directory, host, workspace, git, edit, pull, patch, title, agent, jobs, pending, review_only, options.workbench) } {
+        provide { Reader(directory, host, workspace, git, edit, pull, patch, title, agent, jobs, pending, review_only, options.public_review, options.workbench) } {
             if options.browser && browser_command(url) is .Some(command) {
                 scope {
                     let opener = fork { open_browser(command) }
