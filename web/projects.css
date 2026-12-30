@@ -6,7 +6,7 @@
   color-scheme: dark;
   --bg: #101112;
   --fg: #f2f2f1;
-  --line: #303134;
+  --line: var(--edge, #303134);
   --soft: #191a1c;
   --muted: #b0b3b9;
   --accent: #ffcf68;
@@ -16,7 +16,7 @@
   color-scheme: light;
   --bg: #fff;
   --fg: #191919;
-  --line: #dbdcda;
+  --line: var(--edge, #dbdcda);
   --soft: #f6f6f5;
   --muted: #53565c;
   --accent: #895209;

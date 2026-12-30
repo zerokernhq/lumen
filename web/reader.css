@@ -877,8 +877,40 @@ main[aria-busy="true"]::before {
   color: var(--fg);
   letter-spacing: 0;
 }
+#themeField {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 6px 1px 11px;
+  margin-top: 4px;
+  border-top: 1px solid var(--edge);
+}
+#themeField::before {
+  content: "";
+  width: 24px;
+  height: 16px;
+  border-radius: 4px;
+  background: linear-gradient(
+    110deg,
+    var(--accent) 36%,
+    var(--violet) 36% 65%,
+    var(--sky) 65%
+  );
+}
+#themeSelect {
+  color: var(--fg);
+  background: var(--bg);
+  min-width: 46%;
+  min-height: 36px;
+  font: inherit;
+  padding: 0 8px;
+  margin-left: auto;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  cursor: pointer;
+}
 #commandList {
-  max-height: calc(var(--screen) - var(--top) - var(--bottom) - 86px);
+  max-height: calc(var(--screen) - var(--top) - var(--bottom) - 138px);
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -967,6 +999,7 @@ body:has(#commands:popover-open) #menuBtn {
     max-width: 440px;
     margin-left: auto;
   }
+  #themeSelect,
   #commandList button {
     min-height: 44px;
     font-size: 15px;

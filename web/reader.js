@@ -1,4 +1,5 @@
 "use strict";
+/* themes.js */
 const $ = (id) => document.getElementById(id);
 const launchParams = new URLSearchParams(location.search);
 const project = launchParams.get("project");
@@ -221,30 +222,15 @@ for (const b of document.querySelectorAll("[data-icon]")) {
   b.prepend(glyph(icons[b.dataset.icon] || b.dataset.icon));
 }
 $("access").prepend(glyph("lock-simple", 15));
-let theme = read("theme", "dark");
-const system = matchMedia("(prefers-color-scheme: light)");
-function applyTheme() {
-  document.documentElement.classList.toggle(
-    "light",
-    theme === "light" || (theme === "system" && system.matches),
-  );
-  $("themeBtn").replaceChildren(
-    glyph(
-      document.documentElement.classList.contains("light")
-        ? "moon-stars"
-        : "sun-dim",
-    ),
-  );
+const selectTheme = setupThemes($("themeSelect"), (theme, light) => {
+  $("themeBtn").replaceChildren(glyph(light ? "moon-stars" : "sun-dim"));
   $("themeBtn").title = "Theme: " + theme + " · change theme";
-}
-applyTheme();
-system.onchange = applyTheme;
+});
 $("themeBtn").onclick = () => {
-  theme = document.documentElement.classList.contains("light")
+  const theme = document.documentElement.classList.contains("light")
     ? "dark"
     : "light";
-  applyTheme();
-  write("theme", theme);
+  selectTheme(theme);
   notify("Theme: " + theme);
 };
 function syncPanels() {
@@ -1573,16 +1559,6 @@ function commands() {
     ],
     ...($("reviewHead").hidden && file ? sourceActions : []),
     ["Refresh workspace", "", $("refresh")],
-    ["Theme: " + theme, "", $("themeBtn")],
-    [
-      "Match system appearance",
-      "",
-      () => {
-        theme = "system";
-        write("theme", theme);
-        applyTheme();
-      },
-    ],
   ]) {
     const b = button(label, () => {
       commandPanel.hidePopover();
@@ -1602,6 +1578,7 @@ commandPanel.addEventListener("beforetoggle", (e) => {
   }
 });
 commandPanel.onkeydown = (e) => {
+  if (e.target === $("themeSelect")) return;
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
   e.preventDefault();
   const items = Array.from($("commandList").children);

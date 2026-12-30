@@ -7,14 +7,9 @@ let recent = [],
   options = [],
   choice = -1,
   currentRequest;
+/* themes.js */
+setupThemes();
 try {
-  const theme = JSON.parse(localStorage.getItem("lumen:theme"));
-  document.documentElement.classList.toggle(
-    "light",
-    theme === "light" ||
-      (theme === "system" &&
-        matchMedia("(prefers-color-scheme: light)").matches),
-  );
   const saved = JSON.parse(localStorage.getItem(key));
   if (Array.isArray(saved))
     recent = saved.filter((item) => typeof item?.path === "string");
