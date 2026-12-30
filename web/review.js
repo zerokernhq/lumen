@@ -118,6 +118,67 @@ async function updateStage(path, op, btn) {
     btn.disabled = false;
   }
 }
+function terminalActions(url = "", withNotes = false) {
+  const body = modal(url ? "Review in terminal" : "Git in terminal");
+  body.append(
+    element(
+      "p",
+      "Run a command to preview it, then check the details before confirming in your terminal.",
+    ),
+  );
+  const commands = [];
+  if (url) {
+    if (withNotes) {
+      body.append(
+        element(
+          "p",
+          "Export the review first. Run the command beside lumen-notes.json. Resolved notes are skipped.",
+        ),
+      );
+      commands.push([
+        "Publish notes",
+        "--comment " + url + " lumen-notes.json",
+      ]);
+      if (url.startsWith("https://github.com/"))
+        commands.push([
+          "Request changes",
+          "--request-changes " + url + " lumen-notes.json",
+        ]);
+    }
+    commands.push(
+      ["Approve", "--approve " + url],
+      ["Merge", "--merge " + url],
+      ["Squash and merge", "--squash " + url],
+    );
+  } else {
+    body.append(
+      element(
+        "p",
+        "Run in the trusted checkout. Push targets the current upstream. Replace BASE with a local branch or tracking ref.",
+      ),
+    );
+    commands.push(
+      ["Push to upstream", "--push ."],
+      ["Rebase", "--rebase . BASE"],
+    );
+  }
+  for (const [label, command] of commands) {
+    const details = element("details", "");
+    details.name = "terminalAction";
+    const preview = element("pre", "lumen " + command);
+    const copy = button("Copy command", async () => {
+      try {
+        await navigator.clipboard.writeText(preview.textContent);
+        copy.textContent = "Copied";
+      } catch {
+        copy.textContent = "Select the command to copy";
+      }
+    });
+    copy.className = "action";
+    details.append(element("summary", label), preview, copy);
+    body.append(details);
+  }
+}
 async function reviewChanges() {
   if (document.body.classList.contains("reviewing")) {
     if (mode === "gitBtn" && returnToPatch) returnToPatch();
@@ -205,6 +266,7 @@ async function reviewChanges() {
       }),
       button("Commit history", () => commits()),
       ahead,
+      button("Git in terminal", () => terminalActions()),
       button("Blame active file", () => inspectGit("blame", file)),
       element(
         "p",
@@ -612,6 +674,19 @@ async function openPatch(label, readPatch, titleRequest, localCommit) {
         );
         download.prepend(glyph("export", 16));
         aside.append(download);
+      }
+      if (
+        hosted &&
+        /^https:\/\/(github\.com|gitlab\.com)\/[a-z0-9_.\/-]+$/i.test(label)
+      ) {
+        aside.append(
+          button("Review in terminal", () =>
+            terminalActions(
+              label,
+              currentNotes.some((n) => !n.resolved),
+            ),
+          ),
+        );
       }
     }
     const show = (i) => {
