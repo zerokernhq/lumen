@@ -14,12 +14,30 @@
 
 ## Quick start
 
-Download the [latest signed release](https://github.com/zerokernhq/lumen/releases/latest) for Linux x64, macOS arm64 or Windows x64. Verify the ZIP before extracting it. On Linux and macOS, run `chmod +x lumen` once. On Windows, use `.\lumen.exe`.
+Install Lumen for your user account. For this private repository, sign in to [GitHub CLI](https://cli.github.com/) with `gh auth login` first. Each installer checks the v0.1.0 ZIP against its signed release checksum before extracting it.
+
+**Windows x64 · PowerShell**
+
+```powershell
+gh api -H 'Accept: application/vnd.github.raw' repos/zerokernhq/lumen/contents/scripts/install.ps1 | Out-String | Invoke-Expression
+```
+
+**macOS Apple Silicon and Linux x64 · Bash or Zsh**
+
+```sh
+gh api -H 'Accept: application/vnd.github.raw' repos/zerokernhq/lumen/contents/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
+```
+
+From any project folder, run `lumen .` to open your browser. Press `Ctrl+C` in the terminal to stop the server. New terminals inherit the command automatically.
 
 <details>
-<summary>Verify a download with OpenSSH</summary>
+<summary>Offline installation and signature verification</summary>
 
-Download the ZIP and its matching `.sig` file. From a trusted checkout of this repository, run the following in a shell with OpenSSH signing support, replacing the ZIP path for your platform.
+Download the [release ZIP](https://github.com/zerokernhq/lumen/releases/tag/v0.1.0) and the [Windows](scripts/install.ps1) or [Unix](scripts/install.sh) installer into the same folder. From that folder, run `.\install.ps1 -Archive .\lumen-windows-x86_64.zip` in PowerShell or `sh install.sh ./lumen-linux-x86_64.zip` in a shell, substituting `lumen-macos-arm64.zip` on macOS. Open a new terminal afterwards.
+
+The Windows installer adds `%LOCALAPPDATA%\Programs\Lumen` to the user PATH. The Unix installer links `~/.local/bin/lumen` to the version under `~/.local/share/lumen/releases` and updates your shell profile. To run without installing, extract the ZIP and launch `.\lumen.exe` on Windows or run `chmod +x lumen` followed by `./lumen` on Unix.
+
+To verify the release signature independently, download the matching `.sig` file. From a trusted checkout of this repository, run the following in a shell with OpenSSH signing support, replacing the ZIP path for your platform.
 
 ```sh
 file=~/Downloads/lumen-linux-x86_64.zip
@@ -31,10 +49,10 @@ Check for a good signature from `SHA256:tTwz9+/SbuDHHGCrBjlc1PRFxL1jIxSadNsoo517
 </details>
 
 ```sh
-./lumen                       # Pick a project or paste a review link
-./lumen .                     # Open the current directory
-./lumen src/main.blood:42     # Jump to a line
-./lumen --workbench ~/code    # Browse projects under ~/code
+lumen                       # Pick a project or paste a review link
+lumen .                     # Open the current directory
+lumen src/main.blood:42     # Jump to a line
+lumen --workbench ~/code    # Browse projects under ~/code
 ```
 
 Lumen opens your browser on `127.0.0.1:7878` or the next free port. Use `--no-open` for a terminal-only launch and `--port 0` for a system-assigned port.
@@ -47,29 +65,29 @@ Lumen opens your browser on `127.0.0.1:7878` or the next free port. Use `--no-op
 - **Preview** Markdown with offline Mermaid diagrams, images, CSV and TSV files.
 - **Review** public GitHub, GitLab.com, Codeberg and Bitbucket Cloud links or import a patch. Open just the diff by default, or create a detached worktree in a trusted clone.
 - **Annotate** a diff line or press `Alt N` in source. Notes stay in your browser. Use `F8` and `Shift F8` to move between open notes.
-- **Inspect Git** with `./lumen . --git` in a trusted checkout. Compare branches, browse history or review unpushed commits against the local tracking reference.
+- **Inspect Git** with `lumen . --git` in a trusted checkout. Compare branches, browse history or review unpushed commits against the local tracking reference.
 
 <details>
 <summary>Language tools and phone access</summary>
 
-Run `./lumen . --lsp` in a trusted project. Use `F12` for definitions, `Shift F12` for references and the command menu for hover, callers and diagnostics. Lumen starts the installed language server on demand, including `blood lsp` for Blood files up to 2 MiB. Set `LUMEN_LSP` to override discovery with an absolute executable path. Language servers can run project code.
+Run `lumen . --lsp` in a trusted project. Use `F12` for definitions, `Shift F12` for references and the command menu for hover, callers and diagnostics. Lumen starts the installed language server on demand, including `blood lsp` for Blood files up to 2 MiB. Set `LUMEN_LSP` to override discovery with an absolute executable path. Language servers can run project code.
 
-To read from a phone on a trusted network or VPN, run `./lumen . --share=192.168.1.10 --no-open` with your computer’s private IPv4 address. Open the entire printed link. Anyone with the key can read the directory. HTTP is unencrypted. Stop the process to revoke access. Editing, Git, agents and language servers are disabled while sharing.
+To read from a phone on a trusted network or VPN, run `lumen . --share=192.168.1.10 --no-open` with your computer’s private IPv4 address. Open the entire printed link. Anyone with the key can read the directory. HTTP is unencrypted. Stop the process to revoke access. Editing, Git, agents and language servers are disabled while sharing.
 
 </details>
 
 <details>
 <summary>Checkouts, publishing and Git operations</summary>
 
-Use `--pr=URL` or `--mr=URL` for a private patch with `gh` or `glab`. Run `./lumen . --checkout=URL` in a trusted clone whose origin matches the GitHub PR or GitLab.com MR. Lumen checks for revision changes during hosted diff downloads. For checkouts, it fetches missing revisions and reuses a clean detached worktree for that commit. Existing edits are preserved. Use `git worktree list` and `git worktree remove PATH` when finished.
+Use `--pr=URL` or `--mr=URL` for a private patch with `gh` or `glab`. Run `lumen . --checkout=URL` in a trusted clone whose origin matches the GitHub PR or GitLab.com MR. Lumen checks for revision changes during hosted diff downloads. For checkouts, it fetches missing revisions and reuses a clean detached worktree for that commit. Existing edits are preserved. Use `git worktree list` and `git worktree remove PATH` when finished.
 
 The review panel prepares terminal commands. Each command previews the target and prints a confirmation value. Check the preview before repeating the command with that value.
 
 ```sh
-./lumen --comment URL lumen-notes.json   # Use Export review on the current revision
-./lumen --approve URL                     # Or --merge, --squash, GitHub --request-changes URL FILE
-./lumen --push .                          # Current branch to its upstream
-./lumen --rebase . main                   # Rewrites local commits on a clean branch
+lumen --comment URL lumen-notes.json   # Use Export review on the current revision
+lumen --approve URL                     # Or --merge, --squash, GitHub --request-changes URL FILE
+lumen --push .                          # Current branch to its upstream
+lumen --rebase . main                   # Rewrites local commits on a clean branch
 ```
 
 GitHub receives inline comments. GitLab receives one grouped note identifying the reviewed commit. Push and rebase use your Git configuration and hooks. Resolve rebase conflicts in Git with `git rebase --continue` or `git rebase --abort`.
@@ -82,8 +100,8 @@ GitHub receives inline comments. GitLab receives one grouped note identifying th
 `--edit` allows any local client to write files. Add `--git` to stage changes and review the staged snapshot before committing. Local commits are unsigned, skip hooks and require a repository identity. Use Git directly if your workflow requires hooks or signing.
 
 ```sh
-LUMEN_CODEX="$(command -v codex)" ./lumen . --edit --agent=codex
-LUMEN_CLAUDE="$(command -v claude)" ./lumen . --edit --agent=claude
+LUMEN_CODEX="$(command -v codex)" lumen . --edit --agent=codex
+LUMEN_CLAUDE="$(command -v claude)" lumen . --edit --agent=claude
 ```
 
 **Ask** sends a note, its path and up to 61 lines (12 KiB) to the configured provider. **Refine** includes up to four follow-ups with suggestion previews. Verify the local checkout matches the review, then use **Apply fix** to save locally. Other local clients can spend your API credits in this mode.

@@ -37,6 +37,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Test per-user installation
+        if: runner.os != 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh tests/installer/unix.sh
+      - name: Test per-user installation on Windows
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: powershell
+        run: .\tests\installer\windows.ps1
       - name: Install verified Blood toolchain
         shell: python
         run: |
