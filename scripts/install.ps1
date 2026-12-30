@@ -20,8 +20,15 @@ param([Alias('Archive')][string]$LumenInstallerArchive)
         if ($LumenInstallerArchive) {
             Copy-Item -LiteralPath $LumenInstallerArchive -Destination $zip
         } else {
-            gh release download v0.1.0 -R zerokernhq/lumen -p lumen-windows-x86_64.zip -O $zip
-            if ($LASTEXITCODE -ne 0) { throw 'Download failed. Check gh auth status and repository access.' }
+            $url = 'https://github.com/zerokernhq/lumen/releases/download/v0.1.0/lumen-windows-x86_64.zip'
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip
+            } catch {
+                # GitHub responds with 404 for an unauthenticated private release.
+                if ($_.Exception.Response.StatusCode -ne 404 -or !(Get-Command gh -ErrorAction SilentlyContinue)) { throw }
+                gh release download v0.1.0 -R zerokernhq/lumen -p lumen-windows-x86_64.zip -O $zip --clobber
+                if ($LASTEXITCODE -ne 0) { throw 'Download failed. Check gh auth status and repository access.' }
+            }
         }
 
         # Pinned from the signed v0.1.0 SHA256SUMS.
