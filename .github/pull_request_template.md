@@ -10,4 +10,4 @@
 
 ## Local tests
 
-<!-- List the OS, commands or manual checks and their results. Separate local results from CI. If you skipped a check, say why. Omit secrets, private paths and raw logs -->
+<!-- List the OS, checks and results. Distinguish a manual check from an agent run or CI. If a check was skipped, say why. Omit secrets, private paths and raw logs -->
