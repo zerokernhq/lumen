@@ -1,0 +1,23 @@
+name: Pull request
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: PR format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/check_pr.py
+          sparse-checkout-cone-mode: false
+      - name: Check branch name and review details
+        run: python3 scripts/check_pr.py < "$GITHUB_EVENT_PATH"

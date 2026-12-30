@@ -1,0 +1,37 @@
+{
+  "name": "Review changes to main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": { "include": ["refs/heads/main"], "exclude": [] }
+  },
+  "bypass_actors": [
+    { "actor_type": "User", "actor_id": 87820868, "bypass_mode": "always" }
+  ],
+  "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 1,
+        "require_code_owner_review": true,
+        "dismiss_stale_reviews_on_push": true,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": true
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": true,
+        "required_status_checks": [
+          { "context": "PR format", "integration_id": 15368 },
+          { "context": "linux-x86_64", "integration_id": 15368 },
+          { "context": "macos-arm64", "integration_id": 15368 },
+          { "context": "windows-x86_64", "integration_id": 15368 }
+        ]
+      }
+    }
+  ]
+}

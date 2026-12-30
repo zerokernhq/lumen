@@ -127,6 +127,12 @@ Read UTF-8 files up to 16 MiB and edit files up to 1 MiB. Imported patches suppo
 
 Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Python 3, Make, Node.js 22 and pnpm 12. Run `make check` on Linux or macOS. For Windows, see the [native build steps](.github/workflows/ci.yml). The [Blood server](src/) embeds the [browser UI](web/) at build time. See the notices for [Blood](licenses/Blood/), [Pele](licenses/Pele.txt) and [Phosphor Icons](licenses/Phosphor.txt).
 
+## Contributing
+
+Fork Lumen and open a pull request against `main` from a branch named `type/short-description`, such as `fix/file-history`. Use `feat`, `fix`, `docs`, `test`, `perf`, `refactor`, `ci`, `chore` or `improve` with a lowercase, hyphenated description.
+
+Use the [PR template](.github/pull_request_template.md) to explain the change, show how to preview it and report local test results or anything skipped. Reviewers can check the format from a trusted checkout of `main` with `gh pr view NUMBER --json headRefName,body | python3 scripts/check_pr.py`.
+
 ## Benchmarks
 
 Thanks to Arpit Bhayani and the [px0](https://github.com/px0-ai/px0) contributors for the [MIT-licensed](https://github.com/px0-ai/px0/blob/38fea03/LICENSE) editor and Go source file used in this comparison.
