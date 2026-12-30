@@ -7,8 +7,8 @@ export HOME="$root/home with spaces"
 mkdir -p "$HOME"
 unset ZDOTDIR
 case "$(uname -s)" in
-    Darwin) SHELL=/bin/zsh; profile="$HOME/.zshrc" ;;
-    Linux) SHELL=/bin/bash; profile="$HOME/.bashrc" ;;
+    Darwin) platform=macos-arm64; SHELL=/bin/zsh; profile="$HOME/.zshrc" ;;
+    Linux) platform=linux-x86_64; SHELL=/bin/bash; profile="$HOME/.bashrc" ;;
 esac
 export SHELL
 
@@ -18,17 +18,46 @@ if sh scripts/install.sh "$root/bad.zip"; then exit 1; fi
 test ! -e "$HOME/.local/bin/lumen"
 test "$(cat "$profile")" = '# existing settings'
 
-install_lumen() {
-    if [ "$#" -gt 0 ]; then
-        sh scripts/install.sh "$1"
-    else
-        # Exercise the same piped input as the private repository quick start.
+# The public installer must be able to run without GitHub CLI. Serve a real
+# release ZIP at the expected public URL, even while the repository is private.
+version=v0.1.0
+asset="lumen-$platform.zip"
+if [ "$#" -eq 1 ]; then
+    archive=$1
+else
+    archive="$root/$asset"
+    gh release download "$version" -R zerokernhq/lumen -p "$asset" -O "$archive"
+fi
+mkdir "$root/commands"
+cat > "$root/commands/curl" <<'STUB'
+#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -o) output=$2; shift ;;
+        https://*) test "$1" = "$EXPECTED_URL"; url=$1 ;;
+    esac
+    shift
+done
+test -n "$url"
+cp "$FIXTURE" "$output"
+printf '200'
+STUB
+printf '%s\n' '#!/bin/sh' 'exit 42' > "$root/commands/gh"
+chmod +x "$root/commands/"*
+install_public() {
+    PATH="$root/commands:$PATH" FIXTURE="$1" \
+        EXPECTED_URL="https://github.com/zerokernhq/lumen/releases/download/$version/$asset" \
         sh < scripts/install.sh
-    fi
 }
-install_lumen "$@"
+install_public "$archive"
 cp "$profile" "$root/first"
-install_lumen "$@"
+if [ "$#" -eq 1 ]; then
+    sh scripts/install.sh "$archive"
+else
+    # Also exercise the actual release URL, including private 404 fallback.
+    sh < scripts/install.sh
+fi
 cmp "$profile" "$root/first"
 grep -q '^# existing settings$' "$profile"
 
@@ -38,12 +67,12 @@ mkdir "$root/another project"
     cd "$root/another project"
     "$SHELL" -ic 'test "$(command -v lumen)" = "$HOME/.local/bin/lumen" && test "$(lumen --version)" = "lumen 0.1.0"'
 )
-if sh scripts/install.sh "$root/bad.zip"; then exit 1; fi
+if install_public "$root/bad.zip"; then exit 1; fi
 test "$("$HOME/.local/bin/lumen" --version)" = "lumen 0.1.0"
 cmp "$profile" "$root/first"
 
 # Preserve unrelated binaries, even with a valid archive available.
 rm "$HOME/.local/bin/lumen"
 printf 'unrelated' > "$HOME/.local/bin/lumen"
-if install_lumen "$@"; then exit 1; fi
+if install_public "$archive"; then exit 1; fi
 test "$(cat "$HOME/.local/bin/lumen")" = unrelated

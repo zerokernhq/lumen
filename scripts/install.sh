@@ -41,8 +41,22 @@ archive="$tmp/lumen.zip"
 if [ "$#" -eq 1 ]; then
     cp "$1" "$archive"
 else
-    command -v gh >/dev/null || fail 'Install GitHub CLI and run gh auth login first.'
-    gh release download "$version" -R zerokernhq/lumen -p "lumen-$platform.zip" -O "$archive"
+    asset="lumen-$platform.zip"
+    status=no-curl
+    if command -v curl >/dev/null; then
+        status=$(curl -q --proto '=https' --proto-redir '=https' -sSL \
+            -o "$tmp/public.zip" -w '%{http_code}' \
+            "https://github.com/zerokernhq/lumen/releases/download/$version/$asset") ||
+            fail 'Could not download the release.'
+    fi
+    case "$status" in
+        200) mv "$tmp/public.zip" "$archive" ;;
+        404|no-curl)
+            # GitHub hides private releases from anonymous downloads.
+            command -v gh >/dev/null || fail 'Release unavailable. Check curl or sign in with gh auth login for private access.'
+            gh release download "$version" -R zerokernhq/lumen -p "$asset" -O "$archive" ;;
+        *) fail "Release download failed (HTTP $status)." ;;
+    esac
 fi
 
 # Pins are taken from the signed release manifest. Verify before extraction.
