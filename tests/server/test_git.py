@@ -187,7 +187,10 @@ class GitReader(unittest.TestCase):
         self.git("worktree", "add", str(linked), "main")
         self.start(linked)
         self.assertEqual(json.loads(self.request("status"))["branch"], "main")
-        (linked / ".git").write_text(f"gitdir: {self.root / '.git'}\n")
+        # Git for Windows marks this file hidden, which disallows CREATE_ALWAYS.
+        with (linked / ".git").open("r+", encoding="utf-8") as marker:
+            marker.write(f"gitdir: {self.root / '.git'}\n")
+            marker.truncate()
         self.request("status", 409)
         self.start(self.root, binary="git")
         self.request("status", 409)

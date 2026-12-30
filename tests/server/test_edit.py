@@ -104,6 +104,18 @@ class Editing(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), b"")
         self.assertEqual(list(self.file.parent.iterdir()), [self.file])
 
+    def test_same_size_external_edit_with_preserved_mtime(self):
+        self.start("--edit")
+        original = self.revision()
+        info = self.file.stat()
+        self.file.write_bytes(b"other")
+        os.utime(self.file, ns=(info.st_atime_ns, info.st_mtime_ns))
+        _, stamp = self.request("stamp", self.path, 200)
+        self.assertNotEqual(stamp.decode(), original)
+        self.assertEqual(stamp.decode(), self.revision())
+        self.save(self.path, original, b"stale", 409)
+        self.assertEqual(self.file.read_bytes(), b"other")
+
     def test_paths(self):
         self.start("--edit")
         for path in ["../outside", "src/../../outside", ".git/config", "src/.env", "/bad", "a\\b"]:

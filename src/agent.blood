@@ -161,7 +161,7 @@ priv fn poll(root: Root, pending: std.sync.Shared<std.sync.Mutex<Pending>>, tick
     if result.status != 200 { return http.Response.text(result.status, result.body) }
     let current = open_file(root, result.path)?
     defer std.sys.Fs.close(move current) ?? ()
-    if version(std.sys.Fs.stat_fd(current)?) != result.revision { return http.Response.text(409, "Source changed while awaiting suggestion") }
+    if file_version(current, std.sys.Fs.stat_fd(current)?)? != result.revision { return http.Response.text(409, "Source changed while awaiting suggestion") }
     http.Response.ok(result.body).with_content_type("application/json")
 }
 
@@ -183,10 +183,10 @@ pub fn suggest(root: Root, req: http.Request, jobs: std.sync.Channel<Job>, pendi
     let info = std.sys.Fs.stat_fd(fd)?
     if info.kind != .File { return http.Response.status(404) }
     if info.len > AGENT_EDIT_LIMIT { return http.Response.status(413) }
-    if version(info) != note.revision { return http.Response.text(409, "File changed. Reload before requesting a fix.") }
+    if !matches_metadata(info, note.revision) { return http.Response.text(409, "File changed. Reload before requesting a fix.") }
     let data = std.sys.Fs.read_regular_bounded_fd(fd, AGENT_EDIT_LIMIT)?
     if !edit_text(data.view_of()) { return http.Response.status(415) }
-    if version(std.sys.Fs.stat_fd(fd)?) != note.revision { return http.Response.status(409) }
+    if version(std.sys.Fs.stat_fd(fd)?, data.view_of()) != note.revision { return http.Response.status(409) }
     let text = std.text.from_utf8_slice(data.view_of()) ?? ""
     if text.starts_with("\u{feff}") { text = text[3..text.len()].clone() }
     let crlf = text.contains("\r\n")

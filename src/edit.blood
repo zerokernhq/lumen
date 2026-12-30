@@ -38,7 +38,12 @@ priv fn publish(dir: std.os.DirFd, leaf: str, data: [u8], revision: str, mode: u
     let replace = revision != "new"
     if replace {
         let .Ok(current) = try status_at(dir, leaf) else { return conflict() }
-        if current.kind != .File || version(current) != revision { return conflict() }
+        if current.kind != .File || !matches_metadata(current, revision) { return conflict() }
+        if std.os.target() is .Windows {
+            let check = dir.open_at_bytes(leaf, std.sys.open_flags(.ReadNonBlockNoFollow), 0)?
+            defer std.sys.Fs.close(move check) ?? ()
+            if file_version(check, std.sys.Fs.stat_fd(check)?)? != revision { return conflict() }
+        }
     }
     if std.os.target() is .Windows {
         if !windows_publish(dir, fd, leaf, replace) {
@@ -57,7 +62,7 @@ priv fn publish(dir: std.os.DirFd, leaf: str, data: [u8], revision: str, mode: u
         dir.unlink_at(tmp, 0)?
     }
     if !(std.os.target() is .Windows) { dir.sync()? }
-    http.Response.json(200, Saved { revision: version(std.sys.Fs.stat_fd(fd)?) })
+    http.Response.json(200, Saved { revision: version(std.sys.Fs.stat_fd(fd)?, data) })
 }
 
 priv fn save(root: Root, path: str, data: [u8], revision: str) -> http.Response
@@ -68,7 +73,7 @@ priv fn save(root: Root, path: str, data: [u8], revision: str) -> http.Response
     let leaf = if slash == path.len() { path } else { path[slash + 1..path.len()] }
     if revision == "new" { return publish(dir, leaf, data, revision, 384)? }
     let .Ok(current) = try status_at(dir, leaf) else { return conflict() }
-    if current.kind != .File || version(current) != revision { return conflict() }
+    if current.kind != .File || !matches_metadata(current, revision) { return conflict() }
     if current.len > EDIT_LIMIT { return http.Response.status(413) }
     let mode = current.mode.to_u32() & 511
     if (mode & 146) == 0 || (!(std.os.target() is .Windows) && !dir.access_bytes(leaf, 2)) { return http.Response.status(403) }
@@ -76,8 +81,9 @@ priv fn save(root: Root, path: str, data: [u8], revision: str) -> http.Response
         let fd = dir.open_at_bytes(leaf, std.sys.open_flags(.ReadNonBlockNoFollow), 0)?
         defer std.sys.Fs.close(move fd) ?? ()
         let locked = try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)
-        if locked.is_err() || version(std.sys.Fs.stat_fd(fd)?) != revision { return conflict() }
+        if locked.is_err() || !matches_metadata(std.sys.Fs.stat_fd(fd)?, revision) { return conflict() }
         let old = std.sys.Fs.read_regular_bounded_fd(fd, EDIT_LIMIT)?
+        if version(current, old.view_of()) != revision { return conflict() }
         if !edit_text(old.view_of()) { return http.Response.status(415) }
         if !(std.os.target() is .Windows) { return publish(dir, leaf, data, revision, mode)? }
     }

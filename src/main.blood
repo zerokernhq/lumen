@@ -15,8 +15,28 @@ priv struct Initial { path: str, text: str, revision: str, partial: bool }
 @derive(http.Query)
 priv struct Location { path: str, line: Option<str> }
 
-pub fn version(info: std.sys.Stat) -> str {
+priv fn metadata_version(info: std.sys.Stat) -> str {
     "${info.inode}-${info.inode_hi}-${info.len}-${info.modified.ns}-${info.changed.ns}"
+}
+
+// Windows may give two equal-length writes identical modification and change
+// times. Bind a revision to the bytes actually served to the reader as well.
+pub fn version(info: std.sys.Stat, data: [u8]) -> str {
+    let stamp = metadata_version(info)
+    if std.os.target() is .Windows { return "$stamp:${std.hash.xxh64(data, 0)}" }
+    stamp
+}
+
+pub fn matches_metadata(info: std.sys.Stat, revision: str) -> bool {
+    let stamp = metadata_version(info)
+    if std.os.target() is .Windows { return revision.starts_with("$stamp:") }
+    stamp == revision
+}
+
+pub fn file_version(fd: std.os.Fd, info: std.sys.Stat) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !(std.os.target() is .Windows) { return metadata_version(info) }
+    let data = std.sys.Fs.read_regular_bounded_fd(fd, 16777216)?
+    version(info, data.view_of())
 }
 
 // A direct URL gets its first screen without waiting for a second HTTP
@@ -39,7 +59,7 @@ priv fn initial(dir: Root, req: http.Request) -> str needs { std.os.Libc, std.sy
         if end == 0 { return "null" }
     }
     let .Ok(text) = try std.text.from_utf8_slice(bytes[0..end]) else { return "null" }
-    let value = Initial { path: location.path, text: move text, revision: version(info), partial: partial }
+    let value = Initial { path: location.path, text: move text, revision: if partial { "" } else { version(info, bytes) }, partial: partial }
     std.json.encode(value).replace("<", "\\u003c")
 }
 
@@ -48,11 +68,11 @@ priv fn read_source(dir: Root, path: str, route: u64) -> http.Response needs { s
     defer std.sys.Fs.close(move fd) ?? ()
     let info = std.sys.Fs.stat_fd(fd)?
     if info.kind != .File { return http.Response.status(404) }
-    let stamp = version(info)
-    if route == 4 { return http.Response.ok(move stamp) }
+    if route == 4 { return http.Response.ok(file_version(fd, info)?) }
     let limit: u64 = if route == 8 { 2097152 } else { 16777216 }
     if info.len > limit { return http.Response.status(413) }
     let data = std.sys.Fs.read_regular_bounded_fd(fd, limit)?
+    let stamp = version(info, data.view_of())
     let mime = if route == 3 {
         image_type(data.view_of())
     } else {
