@@ -45,26 +45,31 @@ class SharedReader(unittest.TestCase):
                         self.assertEqual(len(key), 36)
                         self.assertNotEqual(key, previous)
 
-                        def get(path, expected, **headers):
+                        def request(path, expected, method="GET", **headers):
                             c = HTTPConnection(target.hostname, target.port, timeout=3)
                             try:
-                                c.request("GET", path, headers=headers)
+                                c.request(method, path, headers=headers)
                                 r = c.getresponse()
-                                self.assertEqual(r.status, expected)
+                                self.assertEqual(r.status, expected, path)
                                 return r.read()
                             finally:
                                 c.close()
 
-                        html = get("/?path=note.txt", 200)
+                        html = request("/?path=note.txt", 200)
                         self.assertNotIn(key.encode(), html)
                         self.assertNotIn(b"sample content", html)
                         for endpoint in ["files", "file?path=note.txt", "image?path=note.txt",
                                          "search-file?path=note.txt", "stamp?path=note.txt", "projects"]:
-                            get("/api/" + endpoint, 401, **{"X-Lumen-Access": previous})
+                            request("/api/" + endpoint, 401, **{"X-Lumen-Access": previous})
                         auth = {"X-Lumen-Access": key}
-                        self.assertEqual(json.loads(get("/api/files", 200, **auth)), ["note.txt"])
-                        self.assertEqual(get("/api/file?path=note.txt", 200, **auth), b"sample content")
-                        get("/api/files", 403, Origin="https://other.invalid", **auth)
+                        self.assertEqual(json.loads(request("/api/files", 200, **auth)), ["note.txt"])
+                        self.assertEqual(request("/api/file?path=note.txt", 200, **auth), b"sample content")
+                        request("/api/files", 403, Origin="https://other.invalid", **auth)
+                        request("/api/git?op=status", 403, **auth)
+                        local = {**auth, "Origin": f"http://{target.netloc}", "X-Lumen": "1"}
+                        for endpoint in ["save?path=note.txt", "stage", "suggest", "lsp"]:
+                            request("/api/" + endpoint, 403, "POST", **local)
+                        request("/api/search", 401, "POST")
                         previous = key
                     finally:
                         child.terminate()

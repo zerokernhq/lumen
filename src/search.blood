@@ -32,20 +32,27 @@ priv fn scan(text: str, path: str, input: Search, mut hits: Vec<Hit>) {
     }
 }
 
-priv fn search_one(root: Root, path: str, input: Search, mut out: Batch)
+priv const SEARCH_BATCH_BYTES: u64 = 4_194_304
+
+@derive(Copy)
+priv enum SearchStep { Examined, Skipped, Deferred }
+
+priv fn search_one(root: Root, path: str, input: Search, mut out: Batch) -> SearchStep
     needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
     let fd = open_file(root, path)?
     defer std.sys.Fs.close(move fd) ?? ()
     let left = input.budget - out.bytes
     let cap = if left < 2097152 { left } else { 2097152 }
     let info = std.sys.Fs.stat_fd(fd)?
-    if info.kind != .File || info.len > cap { return }
-    let data = std.sys.Fs.read_regular_bounded_fd(fd, cap)?
+    if info.kind != .File || info.len > cap { return .Skipped }
+    let remaining = SEARCH_BATCH_BYTES - out.bytes
+    if info.len > remaining { return .Deferred }
+    let data = std.sys.Fs.read_regular_bounded_fd(fd, if cap < remaining { cap } else { remaining })?
     out.bytes += data.len()
-    if std.bytes.find_byte_opt(data.view_of(), 0).is_some() { return }
-    let .Ok(text) = try std.text.from_utf8_slice(data.view_of()) else { return }
+    if std.bytes.find_byte_opt(data.view_of(), 0).is_some() { return .Skipped }
+    let .Ok(text) = try std.bytes.Bytes.into_str(move data) else { return .Skipped }
     scan(text, path, input, mut out.hits)
-    out.examined += 1
+    .Examined
 }
 
 // Batches bound work between cancellation points. Glob and regex remain in
@@ -60,10 +67,13 @@ pub fn search_response(root: Root, req: http.Request) -> http.Response needs { s
     let out = Batch { hits: [], examined: 0, skipped: 0, bytes: 0 }
     for path in input.paths {
         if !allowed(path) { return http.Response.status(400) }
-        if out.hits.len() >= input.limit || out.bytes >= 4194304 || out.bytes >= input.budget { break }
-        let before = out.examined
-        search_one(root, path, input, mut out) ?? ()
-        if out.examined == before { out.skipped += 1 }
+        if out.hits.len() >= input.limit || out.bytes >= SEARCH_BATCH_BYTES || out.bytes >= input.budget { break }
+        // The browser advances by examined + skipped. Resume deferred files next batch.
+        match search_one(root, path, input, mut out) ?? .Skipped {
+            .Examined => out.examined += 1
+            .Skipped => out.skipped += 1
+            .Deferred => break
+        }
     }
     http.Response.json(200, out)
 }
