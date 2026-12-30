@@ -122,9 +122,11 @@ Read UTF-8 files up to 16 MiB and edit files up to 1 MiB. Imported patches suppo
 
 ## Build from source
 
-Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Python 3, Make, Node.js 22 and pnpm 12. Run `make check` on Linux or macOS. For Windows, see the [native build steps](.github/workflows/ci.yml). The [Blood server](src/) embeds the [browser UI](web/) at build time. Diagrams by [Pele](licenses/Pele.txt). Icons by [Phosphor](licenses/Phosphor.txt).
+Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Python 3, Make, Node.js 22 and pnpm 12. Run `make check` on Linux or macOS. For Windows, see the [native build steps](.github/workflows/ci.yml). The [Blood server](src/) embeds the [browser UI](web/) at build time. See the notices for [Blood](licenses/Blood/), [Pele](licenses/Pele.txt) and [Phosphor Icons](licenses/Phosphor.txt).
 
 ## Benchmarks
+
+Thanks to Arpit Bhayani and the [px0](https://github.com/px0-ai/px0) contributors for the [MIT-licensed](https://github.com/px0-ai/px0/blob/38fea03/LICENSE) editor and Go source file used in this comparison.
 
 Time from browser navigation to the first visible line, excluding server startup. Median of nine fresh Chrome 159 contexts per build after one warmup on Linux (Xeon Platinum 8488C).
 

@@ -13,7 +13,13 @@ import zipfile
 REPOSITORY = "zerokernhq/lumen"
 PLATFORMS = {"linux-x86_64", "macos-arm64", "windows-x86_64"}
 NAMESPACE = "lumen-release"
-SIGNERS = Path(__file__).resolve().parents[1] / "keys/allowed_signers"
+ROOT = Path(__file__).resolve().parents[1]
+SIGNERS = ROOT / "keys/allowed_signers"
+NOTICES = (
+    "LICENSE", "licenses/Pele.txt", "licenses/Phosphor.txt",
+    "licenses/Blood/LICENSE", "licenses/Blood/THIRD-PARTY-NOTICES.md",
+    "licenses/Blood/UNICODE-LICENSE.txt",
+)
 
 
 def api(path):
@@ -45,10 +51,14 @@ def collect(run_id, destination):
             raise ValueError(f"Artifact digest mismatch for {name}")
         binary = "lumen.exe" if name == "lumen-windows-x86_64" else "lumen"
         with zipfile.ZipFile(io.BytesIO(data)) as bundle:
-            files = {binary, "LICENSE", "licenses/Pele.txt", "licenses/Phosphor.txt"}
+            files = {binary, *NOTICES}
             if (sorted(bundle.namelist()) != sorted(files)
                     or not bundle.getinfo(binary).file_size or bundle.testzip()):
                 raise ValueError(f"Invalid archive for {name}")
+            for notice in NOTICES:
+                text = bundle.read(notice).decode("utf-8").replace("\r\n", "\n")
+                if text != (ROOT / notice).read_text(encoding="utf-8"):
+                    raise ValueError(f"License mismatch in {name}: {notice}")
         (destination / f"{name}.zip").write_bytes(data)
         checksums.append(f"{digest}  {name}.zip")
     (destination / "SHA256SUMS").write_bytes(("\n".join(checksums) + "\n").encode())
