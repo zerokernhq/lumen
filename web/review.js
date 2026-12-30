@@ -119,7 +119,11 @@ async function updateStage(path, op, btn) {
   }
 }
 function terminalActions(url = "", withNotes = false) {
-  const body = modal(url ? "Review in terminal" : "Git in terminal");
+  const body = modal(
+    url ? "Review in terminal" : "Git in terminal",
+    "terminal",
+    "command",
+  );
   body.append(
     element(
       "p",
@@ -307,7 +311,7 @@ async function reviewChanges() {
             $("editor").open
           )
             return;
-          const body = modal("Commit to " + branch);
+          const body = modal("Commit to " + branch, "commit", "git-commit");
           const paths = element(
             "pre",
             files.map((f) => f.status + "  " + f.path).join("\n"),
@@ -349,7 +353,14 @@ async function reviewChanges() {
           submit.className = "action";
           submit.disabled = true;
           message.oninput = () => (submit.disabled = !message.value.trim());
-          body.append(paths, info, message, error, cancel, submit);
+          body.append(
+            paths,
+            message,
+            info,
+            error,
+            dialogActions(cancel, submit),
+          );
+          message.focus();
         } catch (e) {
           notify(e.message);
         } finally {
@@ -551,7 +562,7 @@ async function openPatch(label, readPatch, detailsRequest, localCommit) {
       meta.append(element("b", localCommit.entry.id.slice(0, 8)));
     title.dir = "auto";
     const details = button("", () => {
-      const body = modal("Review details");
+      const body = modal("Review details", "details", "git-pull-request");
       const full = element("h3", title.textContent);
       full.dir = "auto";
       body.append(full);
@@ -845,18 +856,18 @@ async function readReview(response, limitMiB) {
   }
 }
 $("linkBtn").onclick = () => {
-  const body = modal("Open a review");
+  const body = modal("Open a review", "review", "git-pull-request");
   const link = element("input", "");
   link.type = "url";
   link.enterKeyHint = "go";
   link.autocomplete = "off";
-  link.placeholder = "Pull or merge request URL";
+  link.placeholder = "Paste a PR or MR link";
   link.setAttribute("aria-label", "Review URL");
   link.required = true;
   link.maxLength = 1024;
   const help = element(
     "p",
-    "Paste a public GitHub, GitLab, Codeberg or Bitbucket link. Your browser requests the review without credentials.",
+    "Public links from GitHub, GitLab, Codeberg or Bitbucket open without credentials.",
   );
   const error = element("p", "");
   error.setAttribute("role", "alert");
@@ -873,7 +884,10 @@ $("linkBtn").onclick = () => {
       "lumen . 7878 --pr=GITHUB_URL\nlumen . 7878 --mr=GITLAB_URL",
     ),
   );
-  body.append(help, link, error, submit, details);
+  submit.append(glyph("arrow-right", 16));
+  const label = element("label", "Review URL", "reviewURL");
+  label.append(link);
+  body.append(label, error, help, details, dialogActions(submit));
   link.focus();
   const abort = new AbortController();
   const cancel = () => abort.abort();

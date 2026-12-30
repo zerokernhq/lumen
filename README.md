@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://github.com/zerokernhq/lumen/actions/workflows/ci.yml"><img src="https://github.com/zerokernhq/lumen/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
   <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26"><img src="https://img.shields.io/badge/Blood-0.0.26-d65d52" alt="Blood 0.0.26"></a>
-  <a href="#benchmarks"><img src="https://img.shields.io/badge/Linux_x64-2.42_MB-ffcf68" alt="Linux x64 executable size 2.42 MB"></a>
+  <a href="#benchmarks"><img src="https://img.shields.io/badge/Linux_x64-2.43_MB-ffcf68" alt="Linux x64 executable size 2.43 MB"></a>
   <img src="https://img.shields.io/badge/Linux_%C2%B7_macOS_%C2%B7_Windows-383b42" alt="Linux, macOS and Windows">
 </p>
 
@@ -14,7 +14,26 @@
 
 ## Quick start
 
-Install Lumen for your user account. For this private repository, sign in to [GitHub CLI](https://cli.github.com/) with `gh auth login` first. Each installer checks the v0.1.0 ZIP against its signed release checksum before extracting it.
+Install for your account without administrator access. The installer checks the download against a SHA-256 checksum from the signed release.
+
+**Windows x64 · PowerShell**
+
+```powershell
+Invoke-RestMethod https://raw.githubusercontent.com/zerokernhq/lumen/main/scripts/install.ps1 | Invoke-Expression
+```
+
+**macOS Apple Silicon and Linux x64 · Bash or Zsh**
+
+```sh
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/zerokernhq/lumen/main/scripts/install.sh | sh) && export PATH="$HOME/.local/bin:$PATH"
+```
+
+From any project folder, run `lumen .` to open your browser. Press `Ctrl+C` in the terminal to stop the server. New terminals inherit the command automatically.
+
+<details>
+<summary>Installing from a private repository</summary>
+
+Sign in with [GitHub CLI](https://cli.github.com/) using `gh auth login` and run the command for your platform.
 
 **Windows x64 · PowerShell**
 
@@ -25,15 +44,15 @@ gh api -H 'Accept: application/vnd.github.raw' repos/zerokernhq/lumen/contents/s
 **macOS Apple Silicon and Linux x64 · Bash or Zsh**
 
 ```sh
-gh api -H 'Accept: application/vnd.github.raw' repos/zerokernhq/lumen/contents/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
+(set -o pipefail; gh api -H 'Accept: application/vnd.github.raw' repos/zerokernhq/lumen/contents/scripts/install.sh | sh) && export PATH="$HOME/.local/bin:$PATH"
 ```
 
-From any project folder, run `lumen .` to open your browser. Press `Ctrl+C` in the terminal to stop the server. New terminals inherit the command automatically.
+</details>
 
 <details>
 <summary>Offline installation and signature verification</summary>
 
-Download the [release ZIP](https://github.com/zerokernhq/lumen/releases/tag/v0.1.0) and the [Windows](scripts/install.ps1) or [Unix](scripts/install.sh) installer into the same folder. From that folder, run `.\install.ps1 -Archive .\lumen-windows-x86_64.zip` in PowerShell or `sh install.sh ./lumen-linux-x86_64.zip` in a shell, substituting `lumen-macos-arm64.zip` on macOS. Open a new terminal afterwards.
+Download the [release ZIP](https://github.com/zerokernhq/lumen/releases/latest) and the [Windows](scripts/install.ps1) or [Unix](scripts/install.sh) installer into the same folder. From that folder, run `.\install.ps1 -Archive .\lumen-windows-x86_64.zip` in PowerShell or `sh install.sh ./lumen-linux-x86_64.zip` in a shell, substituting `lumen-macos-arm64.zip` on macOS. Open a new terminal afterwards.
 
 The Windows installer adds `%LOCALAPPDATA%\Programs\Lumen` to the user PATH. The Unix installer links `~/.local/bin/lumen` to the version under `~/.local/share/lumen/releases` and updates your shell profile. To run without installing, extract the ZIP and launch `.\lumen.exe` on Windows or run `chmod +x lumen` followed by `./lumen` on Unix.
 
@@ -135,7 +154,7 @@ Time from browser navigation to the first visible line, excluding server startup
 | OpenVSCode Server 1.109.5                                           |                                                             2,812 ms |      4,811 ms |
 | code-server 4.151.0                                                 |                                                             3,840 ms |      5,211 ms |
 
-The stripped Linux x64 build is 2,424,000 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
+The stripped Linux x64 build is 2,432,896 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
 
 <details>
 <summary>More results and methodology</summary>

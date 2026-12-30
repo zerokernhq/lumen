@@ -131,7 +131,7 @@ async function suggestFix(note) {
 }
 function refineFix(task, close) {
   const { note, provider, change, stamp } = task;
-  const body = modal("Refine with " + provider);
+  const body = modal("Refine with " + provider, "refine", "note-pencil");
   const area = element("textarea", "");
   area.placeholder = "What should change?";
   area.setAttribute("aria-label", "Follow-up");
@@ -186,9 +186,11 @@ function refineFix(task, close) {
   };
   body.append(
     area,
-    button("Cancel", () => $("dialog").close()),
-    send,
     hint,
+    dialogActions(
+      button("Cancel", () => $("dialog").close()),
+      send,
+    ),
   );
   area.focus();
 }
@@ -219,7 +221,7 @@ function reviewFix(task) {
     showFixView(task);
     return;
   }
-  const body = modal(provider + " · Review request");
+  const body = modal(provider + " · Review request", "request", "chat-text");
   const panel = (task.panel = element("section", "", "fix"));
   body.append(panel);
   panel.append(
@@ -476,7 +478,7 @@ function prepareFix(task, source, change) {
 }
 
 function chooseBatch() {
-  const body = modal("Batch fixes");
+  const body = modal("Batch fixes", "batch", "stack-simple");
   const eligible = notes.filter((n) => !n.patch && !n.resolved && n.revision);
   if (new Set(eligible.map((n) => n.path)).size < 2) {
     body.append(
@@ -530,7 +532,7 @@ function chooseBatch() {
     body.append(label);
   }
   refresh();
-  body.append(send);
+  body.append(dialogActions(send));
 }
 async function sendBatch(batch) {
   if (proposal) return;

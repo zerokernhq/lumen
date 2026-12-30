@@ -6,7 +6,7 @@ from gzip import compress
 web = Path("web")
 themes = (web / "themes.js").read_text(encoding="utf-8")
 page = (web / "index.html").read_text(encoding="utf-8")
-for name in ("reader.css", "reader.js"):
+for name in ("reader.css", "dialogs.css", "reader.js"):
     page = page.replace(f"/* {name} */", (web / name).read_text(encoding="utf-8"))
 page = page.replace("/* themes.js */", themes)
 icons = (web / "icons.svg").read_text(encoding="utf-8")

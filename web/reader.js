@@ -73,6 +73,10 @@ for (const el of document.querySelectorAll("[title*='Ctrl+']")) {
 const visualArea = window.visualViewport;
 function fitKeyboard() {
   const style = document.documentElement.style;
+  document.documentElement.classList.toggle(
+    "compactDialogs",
+    visualArea.height < 420,
+  );
   const reduced =
     visualArea.scale === 1 && window.innerHeight - visualArea.height > 70;
   style.setProperty(
@@ -1108,17 +1112,24 @@ $("findBtn").onclick = () => {
   find.select();
   render(true);
 };
-function modal(name) {
-  $("heading").textContent = name;
+function modal(name, kind = "results", icon = "code-simple") {
+  $("dialog").dataset.kind = kind;
+  $("heading").replaceChildren(glyph(icon, 21), element("span", name));
   $("body").replaceChildren();
+  $("body").scrollTop = 0;
   $("form").onsubmit = (e) => e.preventDefault();
   $("dialog").showModal();
   return $("body");
 }
+function dialogActions(...buttons) {
+  const row = element("div", "", "dialogActions");
+  row.append(...buttons);
+  return row;
+}
 $("dismiss").onclick = () => $("dialog").close();
 function go() {
   if (!lines.length) return;
-  const body = modal("Go to line"),
+  const body = modal("Go to line", "jump", "hash"),
     input = element("input", "");
   input.type = "number";
   input.inputMode = "numeric";
@@ -1128,8 +1139,12 @@ function go() {
   input.required = true;
   input.value = current + 1;
   input.setAttribute("aria-label", "Line number");
-  const submit = element("button", "Go");
-  body.append(input, submit);
+  const submit = element("button", "Go", "action");
+  submit.append(glyph("arrow-bend-down-left", 16));
+  const range = element("p", "Line 1 to " + formatCount(lines.length));
+  range.id = "lineRange";
+  input.setAttribute("aria-describedby", range.id);
+  body.append(range, input, submit);
   input.focus();
   input.select();
   $("form").onsubmit = (e) => {
@@ -1273,11 +1288,15 @@ function editNote(note, context) {
   if (proposal?.note === note) return reviewFix(proposal);
   if (proposal?.batch?.includes(note))
     return notify("This note is in the active batch.");
-  const body = modal(base(note.path) + " · " + note.line);
+  const body = modal(note.text ? "Edit note" : "Add note", "note", "chat-text");
+  const location = element("div", "", "noteLocation");
+  const path = element("span", note.path);
+  path.title = note.path;
+  location.append(fileIcon(note.path), path, element("b", "L" + note.line));
   const area = element("textarea", "");
   area.value = note.text;
   area.maxLength = 4000;
-  area.placeholder = "Review note";
+  area.placeholder = "What should change here?";
   area.setAttribute("aria-label", "Review note");
   function save(toggle = false) {
     if (!area.value.trim()) {
@@ -1292,14 +1311,22 @@ function editNote(note, context) {
   }
   const submit = button("Save note", () => save());
   submit.className = "action";
-  body.append(area, submit);
+  submit.prepend(glyph("check", 16));
+  const actions = dialogActions();
+  body.append(location, area);
   if (note.text) {
-    body.append(
+    const remove = button("Delete note", () => {
+      if (updateNote(note, null)) $("dialog").close();
+    });
+    remove.className = "removeNote";
+    actions.append(
+      remove,
       button(note.resolved ? "Reopen" : "Resolve", () => save(true)),
-      button("Delete note", () => {
-        if (updateNote(note, null)) $("dialog").close();
-      }),
     );
+  } else {
+    const hint = element("kbd", shortcut("Ctrl Enter"));
+    hint.setAttribute("aria-hidden", "true");
+    actions.append(hint);
   }
   if (
     agent &&
@@ -1357,14 +1384,17 @@ function editNote(note, context) {
           ? "Preview the matching local lines before sending this note to " +
             agent +
             "."
-          : "Ask " +
+          : "Sends this note, file path and up to 61 lines to " +
             agent +
-            " sends this note, file path and up to 61 lines of local code. Review the fix before applying.",
+            ". Review before applying.",
       "agentHint",
     );
     ask.disabled = !!proposal;
-    body.append(ask, tip);
+    body.append(tip);
+    actions.append(ask);
   }
+  actions.append(submit);
+  body.append(actions);
   area.onkeydown = (e) => {
     if (!e.isComposing && (e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();

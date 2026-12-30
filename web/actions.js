@@ -20,7 +20,7 @@ function shareSource() {
     return notify("Open source text to share it");
   const path = file,
     link = location.href;
-  const body = modal("Share source");
+  const body = modal("Share source", "share", "export");
   const copy = button("Copy local line link", async () => {
     try {
       await navigator.clipboard.writeText(link);
@@ -44,11 +44,15 @@ function shareSource() {
     input.max = lines.length;
     input.setAttribute("aria-label", label);
   }
-  const range = element("div", "", "section");
+  const range = element("div", "", "lineRange");
   first.value = lines.length <= 5000 ? 1 : Math.max(1, current - 49);
   last.value =
     lines.length <= 5000 ? lines.length : Math.min(lines.length, current + 51);
-  range.append("Lines", first, "to", last);
+  const from = element("label", "First line");
+  const to = element("label", "Last line");
+  from.append(first);
+  to.append(last);
+  range.append(from, glyph("arrow-right", 17), to);
   const error = element("p", "");
   error.setAttribute("role", "alert");
   async function save(native) {
@@ -86,27 +90,32 @@ function shareSource() {
   }
   const download = button("Download offline HTML", () => save(false));
   download.className = "action";
-  body.append(
+  const local = element("div", "", "localLink");
+  local.append(
+    element("p", "Only available on this computer while Lumen is running."),
     copy,
-    element(
-      "p",
-      "This link works only on this computer while Lumen is running.",
-    ),
-    element("h3", base(path)),
-    element(
-      "p",
-      "For phones and other devices, send a copy of the selected lines. Anyone with the file can read them. Notes are excluded.",
-    ),
+  );
+  const title = element("h3", base(path));
+  title.prepend(fileIcon(path));
+  const actions = dialogActions(download);
+  download.prepend(glyph("export", 16));
+  body.append(
+    title,
     range,
-    download,
+    element(
+      "p",
+      "Anyone with the HTML file can read these lines. Your notes stay private.",
+    ),
+    error,
+    actions,
+    local,
   );
   if (
     navigator.canShare?.({
       files: [new File([""], "source.html", { type: "text/html" })],
     })
   )
-    body.append(button("Send to device", () => save(true)));
-  body.append(error);
+    actions.prepend(button("Send to device", () => save(true)));
 }
 async function editableText(path, stamp) {
   let original,
@@ -171,7 +180,10 @@ async function editSource(create) {
   draft.value = original;
   status.textContent =
     "UTF-8 · " + (eol === "\n" ? "LF" : "CRLF") + " · 1 MiB maximum";
-  $("editorTitle").textContent = create ? "New file" : "Edit source";
+  $("editorTitle").replaceChildren(
+    glyph(create ? "file-plus" : "pencil-simple"),
+    create ? "New file" : "Edit source",
+  );
   const dirty = () => name.value !== path || draft.value !== original;
   const warn = (e) => {
     if (dirty()) {
@@ -180,8 +192,23 @@ async function editSource(create) {
     }
   };
   const close = () => {
-    if (!save.disabled && (!dirty() || confirm("Discard unsaved changes?")))
+    if (save.disabled) return;
+    if (!dirty()) return finish();
+    const body = modal("Discard unsaved changes?", "discard", "pencil-simple");
+    const keep = button("Keep editing", () => $("dialog").close());
+    const discard = button("Discard changes", () => {
+      $("dialog").close();
       finish();
+    });
+    discard.className = "action";
+    body.append(
+      element(
+        "p",
+        "You’ll lose the changes to " + (name.value || "this draft") + ".",
+      ),
+      dialogActions(keep, discard),
+    );
+    keep.focus();
   };
   window.addEventListener("beforeunload", warn);
   function finish() {

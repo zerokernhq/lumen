@@ -10,6 +10,7 @@
     />
     <style>
       /* reader.css */
+      /* dialogs.css */
     </style>
   </head>
   <body autocapitalize="off" autocorrect="off" spellcheck="false">
@@ -220,10 +221,10 @@
       <label id="themeField">Theme<select id="themeSelect"></select></label>
     </section>
     <dialog id="editor" aria-labelledby="editorTitle">
-      <div class="section">
+      <div class="dialogTop">
         <h2 id="editorTitle">Edit file</h2>
-        <button id="cancelEdit">Cancel</button
-        ><button class="action" id="saveBtn">Save</button>
+        <button id="cancelEdit">Cancel</button>
+        <button class="action" id="saveBtn">Save</button>
       </div>
       <input
         id="editPath"
@@ -232,7 +233,6 @@
         placeholder="File path in workspace"
         aria-label="File path"
         maxlength="4096"
-        autocomplete="off"
       />
       <textarea
         id="draft"
@@ -246,9 +246,9 @@
     </dialog>
     <dialog id="dialog" aria-labelledby="heading">
       <form id="form">
-        <div class="section">
+        <div class="dialogTop">
           <h2 id="heading"></h2>
-          <button type="button" id="dismiss" aria-label="Close">×</button>
+          <button type="button" id="dismiss" data-icon="x">Close</button>
         </div>
         <div id="body"></div>
       </form>

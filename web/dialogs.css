@@ -1,0 +1,442 @@
+dialog {
+  --pad: 22px;
+  --surface: color-mix(in srgb, var(--soft) 95%, var(--fg));
+  --stroke: color-mix(in srgb, var(--edge) 90%, var(--fg));
+  --rise: translateY(8px) scale(0.985);
+  inset: var(--pan) 0 var(--keyboard);
+  width: min(480px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(var(--screen) - 24px);
+  border: 1px solid var(--stroke);
+  border-radius: 17px;
+  background: var(--soft);
+  color: var(--fg);
+  padding: 0;
+  box-shadow:
+    0 20px 76px #0005,
+    0 3px 12px #0002;
+  font-size: 14px;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background: rgb(5 8 12 / 56%);
+  backdrop-filter: blur(3px);
+}
+dialog,
+dialog::backdrop {
+  opacity: 0;
+  transition:
+    opacity 0.16s ease,
+    transform 0.2s var(--ease),
+    display 0.2s allow-discrete,
+    overlay 0.2s allow-discrete;
+}
+dialog:not([open]) {
+  pointer-events: none;
+  transform: var(--rise);
+}
+dialog[open],
+dialog[open]::backdrop {
+  opacity: 1;
+}
+@starting-style {
+  dialog[open],
+  dialog[open]::backdrop {
+    opacity: 0;
+  }
+  dialog[open] {
+    transform: var(--rise);
+  }
+}
+#form,
+#editor[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--screen) - 26px);
+}
+.dialogTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px var(--pad) 12px;
+}
+.dialogTop h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--fg);
+  margin: 0 auto 0 0;
+  min-width: 0;
+  font-size: 17px;
+  line-height: 1.35;
+  letter-spacing: -0.35px;
+  font-weight: 620;
+}
+.dialogTop h2 span {
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.dialogTop h2 svg {
+  flex: none;
+  color: var(--accent);
+}
+#dismiss {
+  margin-right: -7px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+#body {
+  padding: 4px var(--pad) var(--pad);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 12px;
+}
+#body > * {
+  min-width: 0;
+  flex: none;
+}
+#body :is(p, h3, pre) {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#body p {
+  font-size: 13px;
+}
+#body p:empty {
+  display: none;
+}
+#body [role="alert"] {
+  color: var(--red);
+}
+#body h3 {
+  font-size: 16px;
+  letter-spacing: -0.2px;
+}
+#body code,
+#body pre {
+  font: 13px/1.55 var(--mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--bg);
+  border-radius: 9px;
+  padding: 12px;
+}
+dialog :is(textarea, input:not([type="checkbox"])) {
+  border: 1px solid var(--stroke);
+  border-radius: 9px;
+  padding: 11px 12px;
+  background: var(--bg);
+  line-height: 1.45;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+dialog :is(textarea, input:not([type="checkbox"])):focus {
+  border-color: color-mix(in srgb, var(--accent) 78%, var(--soft));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  outline: 0;
+}
+#body textarea {
+  height: clamp(56px, calc(var(--screen) - 280px), 122px);
+  resize: vertical;
+}
+#body button,
+#editor button {
+  justify-content: center;
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 8px 14px;
+  min-height: 38px;
+  font-weight: 540;
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#body button:not(:disabled):hover,
+#editor button:hover {
+  background: var(--hover);
+  border-color: var(--muted);
+}
+#body button.action,
+#editor button.action {
+  background: var(--accent);
+  color: var(--bg);
+  border-color: transparent;
+  font-weight: 650;
+}
+#body button.action:not(:disabled):hover,
+#editor button.action:hover {
+  background: var(--accent);
+  opacity: 0.91;
+  border-color: transparent;
+}
+#body .dialogActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dialogActions kbd {
+  margin: 0 auto 0 0;
+  letter-spacing: 0;
+}
+#body button.removeNote {
+  background: none;
+  border-color: transparent;
+  color: var(--red);
+  margin-right: auto;
+  padding-inline: 4px;
+}
+#body .noteLocation,
+#body h3:has(svg) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 13px/1.5 var(--mono);
+}
+.noteLocation svg,
+#body h3 svg {
+  color: var(--muted);
+  flex: none;
+}
+.noteLocation span {
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.noteLocation b {
+  color: var(--accent);
+  font-weight: 500;
+}
+#body .noteLocation {
+  margin-bottom: -3px;
+}
+#body .dialogActions:has(button:nth-child(4)) button {
+  padding-inline: 8px;
+}
+#body .reviewURL,
+#body .lineRange label {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 550;
+  min-width: 0;
+}
+#body label input {
+  font-weight: 400;
+  font-size: 14px;
+}
+#body summary {
+  padding: 10px 0;
+  font-weight: 520;
+  white-space: normal;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#body summary::after {
+  content: "";
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  margin: 0 5px 3px auto;
+  transition: transform 0.16s var(--ease);
+}
+#body details[open] summary::after {
+  transform: rotate(225deg);
+  margin-bottom: -3px;
+}
+#body details {
+  border-top: 1px solid var(--edge);
+}
+#body details + details {
+  margin-top: -14px;
+}
+#body details > :not(summary) {
+  margin-bottom: 10px;
+}
+#body details button {
+  width: 100%;
+}
+#body .lineRange {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 14px;
+  align-items: end;
+}
+.lineRange svg {
+  margin-bottom: 13px;
+  color: var(--muted);
+}
+#body .localLink {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border-top: 1px solid var(--edge);
+  padding-top: 16px;
+  margin-top: 3px;
+}
+#body .localLink p {
+  font-size: 12px;
+}
+#body .localLink button {
+  flex: none;
+}
+#dialog[data-kind="jump"] {
+  width: min(370px, calc(100vw - 32px));
+}
+#dialog[data-kind="jump"] #body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+#lineRange {
+  grid-column: 1 / -1;
+}
+#dialog[data-kind="discard"] .action,
+#dialog[data-kind="discard"] .action:hover {
+  background: var(--red);
+}
+#dialog[data-kind="results"] #body {
+  gap: 6px;
+}
+#body .fix {
+  display: grid;
+  gap: 12px;
+}
+#editor {
+  width: min(94vw, 1100px);
+  height: min(91dvh, calc(var(--screen) - 26px));
+}
+#editor .dialogTop {
+  padding-block: 12px;
+}
+#editor #editPath,
+#editor #draft {
+  border-radius: 0;
+  background: var(--bg);
+  border: 0;
+  border-top: 1px solid var(--edge);
+  font-family: var(--mono);
+  padding-inline: var(--pad);
+}
+#editor #editPath:read-only {
+  color: var(--muted);
+  font-size: 13px;
+  background: none;
+}
+#editor #draft {
+  resize: none;
+  tab-size: 4;
+  flex: 1;
+  min-height: 0;
+  font: var(--size)/var(--row) var(--mono);
+}
+#editor :is(#editPath, #draft):focus {
+  box-shadow: inset 3px 0 var(--accent);
+}
+#editStatus {
+  padding: 10px var(--pad);
+  margin: 0;
+  font-size: 12px;
+  border-top: 1px solid var(--edge);
+}
+@media (max-width: 600px) {
+  dialog,
+  #dialog[data-kind="jump"],
+  #editor {
+    --rise: translateY(32px);
+    --pad: 16px;
+    width: 100%;
+    margin: auto 0 0;
+    border-radius: 19px 19px 0 0;
+    border-bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  #form,
+  #editor[open] {
+    max-height: calc(var(--screen) - 25px - env(safe-area-inset-bottom));
+  }
+  #editor .dialogTop h2 {
+    font-size: 15px;
+    gap: 6px;
+  }
+  #editor .dialogTop {
+    gap: 6px;
+  }
+  #body .localLink {
+    display: grid;
+  }
+  #body button,
+  #editor button {
+    min-height: 44px;
+    padding-inline: 11px;
+  }
+  #dismiss {
+    width: 42px;
+    height: 42px;
+  }
+  #body .dialogActions button {
+    flex: 1 1 auto;
+  }
+  #body .dialogActions:has(button:nth-child(4)) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  #body .dialogActions .removeNote {
+    margin: 0;
+  }
+  #body .dialogActions kbd {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  #body input:not([type="checkbox"]),
+  #body label input,
+  #editor #draft {
+    font-size: 16px;
+  }
+}
+/* The mobile keyboard can shrink the visual viewport without resizing the page. */
+.compactDialogs dialog {
+  --pad: 12px;
+  transition-property: opacity, display, overlay;
+}
+.compactDialogs .dialogTop,
+.compactDialogs #editor .dialogTop {
+  padding-block: 4px;
+}
+.compactDialogs #body {
+  gap: 8px;
+  padding-top: 2px;
+}
+.compactDialogs #body textarea {
+  height: 54px;
+}
+.compactDialogs #body .noteLocation {
+  display: none;
+}
+.compactDialogs #body .agentHint {
+  font-size: 12px;
+  line-height: 1.4;
+}
+dialog ::selection {
+  color: var(--bg);
+  background: var(--accent);
+}

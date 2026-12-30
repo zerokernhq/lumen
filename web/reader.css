@@ -644,38 +644,6 @@ p {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-dialog {
-  inset: var(--pan) 0 var(--keyboard);
-  max-height: calc(var(--screen) - 16px);
-  border: 1px solid var(--edge);
-  border-radius: 12px;
-  background: var(--soft);
-  color: var(--fg);
-  width: min(470px, 95%);
-  padding: 5px 16px 16px;
-}
-dialog::backdrop {
-  background: #070b1288;
-}
-#body button {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  width: 100%;
-  margin-top: 5px;
-}
-#body:has(textarea) {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(42%, 1fr));
-  column-gap: 6px;
-}
-#body textarea {
-  grid-column: 1/-1;
-  height: clamp(52px, calc(var(--screen) - 164px), 140px);
-  resize: vertical;
-}
-#body textarea + button:last-child {
-  grid-column: 1/-1;
-}
 #results button {
   white-space: normal;
   overflow-wrap: anywhere;
@@ -749,63 +717,13 @@ aside[inert] {
   opacity: 1;
   visibility: visible;
 }
-dialog,
-dialog::backdrop {
-  opacity: 0;
-  transition:
-    opacity 0.16s,
-    transform 0.2s var(--ease),
-    display 0.2s allow-discrete,
-    overlay 0.2s allow-discrete;
-}
-dialog {
-  transform: translateY(10px) scale(0.98);
-  box-shadow: 0 24px 72px #11101e33;
-}
-dialog[open],
-dialog[open]::backdrop {
-  opacity: 1;
-  transform: none;
-}
-@starting-style {
-  dialog[open],
-  dialog[open]::backdrop {
-    opacity: 0;
-  }
-  dialog[open] {
-    transform: translateY(10px) scale(0.98);
-  }
-}
-#editor {
-  width: min(94vw, 1100px);
-  padding-bottom: 8px;
-}
-#editor textarea {
-  display: block;
-  font: var(--size)/var(--row) var(--mono);
-  resize: none;
-  tab-size: 4;
-  height: max(76px, calc(var(--screen) * 0.92 - 162px));
-  margin-top: 8px;
-}
-#editor p {
-  margin: 8px 0;
-  min-height: 20px;
-}
-#body button {
-  min-height: 35px;
-}
-#body p {
-  line-height: 1.6;
-}
 #results button {
   line-height: 1.5;
 }
 #results input:not([type="checkbox"]) {
   margin-bottom: 6px;
 }
-#results > button:hover,
-#body button:hover {
+#results > button:hover {
   color: var(--accent);
 }
 @media (min-width: 721px) {
@@ -1145,10 +1063,6 @@ body:has(#commands:popover-open) #menuBtn {
   background: color-mix(in srgb, var(--accent) 19%, transparent);
   pointer-events: none;
 }
-#body {
-  max-height: min(72dvh, calc(var(--screen) - 106px));
-  overflow: auto;
-}
 #results input[type="checkbox"] {
   accent-color: var(--accent);
 }
@@ -1347,17 +1261,6 @@ main:has(#viewer[hidden]) #tools button:not(#previewBtn) {
   overflow-wrap: anywhere;
   min-width: 0;
 }
-#body :is(h3, a span, code),
-#heading {
-  overflow-wrap: anywhere;
-  line-height: 1.5;
-}
-#body h3 {
-  margin: 8px 0 16px;
-}
-#body code {
-  font-size: 13px;
-}
 #reviewAside {
   overflow: auto;
 }
@@ -1514,29 +1417,12 @@ main:has(#viewer[hidden]) #tools button:not(#previewBtn) {
   color: var(--fg);
   background: var(--selected);
 }
-#body details {
-  margin-top: 16px;
-}
-#body pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-#body .action:hover {
-  color: var(--bg);
-}
 @media (max-width: 1000px) and (min-width: 721px) {
   #patchTools button svg {
     display: none;
   }
 }
 
-#dialog:not([open]),
-#editor:not([open]) {
-  pointer-events: none;
-}
-#editor:not([open]) textarea {
-  visibility: hidden;
-}
 .agentHint {
   grid-column: 1/-1;
   margin: 10px 0 0;
@@ -1545,13 +1431,6 @@ main:has(#viewer[hidden]) #tools button:not(#previewBtn) {
 .fix,
 #results details {
   overflow-wrap: anywhere;
-  min-width: 0;
-}
-#heading {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
   min-width: 0;
 }
 .fix strong {

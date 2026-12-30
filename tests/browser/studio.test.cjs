@@ -88,9 +88,13 @@ test("work in a trusted local repository", async (t) => {
             .waitFor();
           assert.equal(await draft.inputValue(), "unsaved");
           assert.equal(fs.readFileSync(doc, "utf8"), original);
-          p.once("dialog", (d) => d.accept());
           await p.keyboard.press("Escape");
+          await btn("Keep editing").click();
+          assert.equal(await draft.inputValue(), "unsaved");
+          await p.click("#cancelEdit");
+          await btn("Discard changes").click();
           await draft.waitFor({ state: "hidden" });
+          assert.equal(fs.readFileSync(doc, "utf8"), original);
         },
       );
       await t.test("create, stage and unstage a single file", async () => {
