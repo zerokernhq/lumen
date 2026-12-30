@@ -50,6 +50,18 @@ test("command filtering, long sidebar entries and overflow tabs", async (t) => {
       },
     );
     await t.test(
+      "mouse opening focuses the filter and arrow navigation allows corrections",
+      async () => {
+        await p.click("#menuBtn");
+        await p.locator("#commandQuery:focus").waitFor();
+        await p.keyboard.type("wr");
+        await p.keyboard.press("ArrowDown");
+        await p.keyboard.press("Backspace");
+        assert.equal(await p.inputValue("#commandQuery"), "w");
+        await p.keyboard.press("Control+k");
+      },
+    );
+    await t.test(
       "vertical wheel navigates a horizontal tab strip",
       async () => {
         for (let i = 1; i < 6; i++) {
@@ -70,6 +82,34 @@ test("command filtering, long sidebar entries and overflow tabs", async (t) => {
           await p.locator("#viewer").evaluate((el) => el.scrollTop),
           0,
         );
+      },
+    );
+    await t.test(
+      "landscape theme picker stays visible when focused",
+      async () => {
+        await p.setViewportSize({ width: 667, height: 320 });
+        await p.locator("html.compactDialogs").waitFor();
+        await p.click("#menuBtn");
+        const theme = p.locator("#themeSelect");
+        await theme.focus();
+        assert.equal(
+          await p.evaluate(() => document.activeElement.id),
+          "themeSelect",
+        );
+        assert.ok(await theme.isVisible());
+        await theme.selectOption("pine");
+        assert.equal(await theme.inputValue(), "pine");
+        await p.fill("#commandQuery", "wrap");
+        await p.evaluate(() => {
+          Object.defineProperty(visualViewport, "height", { value: 224 });
+          visualViewport.dispatchEvent(new Event("resize"));
+        });
+        const wrap = p
+          .locator("#commandList")
+          .getByRole("button", { name: "Wrap long lines" });
+        await wrap.click({ trial: true });
+        const box = await wrap.boundingBox();
+        assert.ok(box.y >= 0 && box.y + box.height <= 224);
       },
     );
   });

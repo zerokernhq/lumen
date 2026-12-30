@@ -79,6 +79,7 @@ function fitKeyboard() {
   );
   const reduced =
     visualArea.scale === 1 && window.innerHeight - visualArea.height > 70;
+  document.documentElement.classList.toggle("keyboardOpen", reduced);
   style.setProperty(
     "--keyboard",
     reduced
@@ -502,8 +503,9 @@ function closeTab(path) {
 function entry(path, label) {
   const node = button("", () => openFile(path, positions.get(path) || 1, true));
   const text = element("span", base(path));
-  const parent = path.slice(0, -base(path).length);
-  if (label === path && parent) text.append(element("small", parent));
+  const slash = path.lastIndexOf("/");
+  if (label === path && slash > 0)
+    text.append(element("small", path.slice(0, slash)));
   node.append(fileIcon(path), text);
   node.title = path;
   if (path === file) node.setAttribute("aria-current", "page");
@@ -1930,7 +1932,7 @@ function commands() {
       ? [["Back to projects", "", () => location.assign("/"), "folder-open"]]
       : []),
     ["Quick open", "Ctrl P", $("quick")],
-    ["Toggle sidebar", "Ctrl B", $("filesBtn")],
+    ["Toggle sidebar", "Ctrl B", $("filesBtn"), "sidebar-simple"],
     ...($("back").disabled ? [] : [["Go back", "Alt ←", $("back")]]),
     ...($("forward").disabled ? [] : [["Go forward", "Alt →", $("forward")]]),
     [
@@ -1948,6 +1950,7 @@ function commands() {
       : []),
     ["Refresh workspace", "", $("refresh")],
   ]) {
+    if (!action) continue;
     const b = button(label, () => {
       commandPanel.hidePopover();
       if (typeof action === "function") action();
@@ -1961,6 +1964,7 @@ function commands() {
 }
 commandPanel.addEventListener("beforetoggle", (e) => {
   if (e.newState === "open") {
+    commandQuery.autofocus = matchMedia("(pointer: fine)").matches;
     panels();
     commands();
     commandList.scrollTop = 0;
@@ -1975,6 +1979,14 @@ commandPanel.onkeydown = (e) => {
       return;
     }
     if (["Home", "End"].includes(e.key)) return;
+  } else if (
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    (e.key === "Backspace" || (e.key.length === 1 && e.key !== " "))
+  ) {
+    commandQuery.focus();
+    return;
   }
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
   e.preventDefault();

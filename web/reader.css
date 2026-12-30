@@ -49,7 +49,8 @@ body {
     sans-serif;
   display: grid;
 
-  --left: clamp(258px, 21vw, 332px);
+  --sidebar-width: clamp(258px, 21vw, 332px);
+  --left: var(--sidebar-width);
   --right: clamp(226px, 18vw, 320px);
 
   --top: 56px;
@@ -575,6 +576,8 @@ details[open] > summary svg:first-child {
 #symbols [aria-current],
 .rail button[aria-pressed="true"],
 #tools button[aria-pressed="true"],
+main:has(#bar:not([hidden])) #findBtn,
+#outlineBtn[aria-expanded="true"],
 #quick[aria-expanded="true"],
 body:has(#commands:popover-open) #menuBtn {
   background: var(--tint);
@@ -587,6 +590,8 @@ body:has(#commands:popover-open) #menuBtn {
   box-shadow: inset 2px 0 var(--accent);
 }
 #tools button[aria-pressed="true"],
+main:has(#bar:not([hidden])) #findBtn,
+#outlineBtn[aria-expanded="true"],
 #quick[aria-expanded="true"],
 body:has(#commands:popover-open) #menuBtn {
   color: var(--accent);
@@ -844,6 +849,12 @@ aside[inert] {
   color: var(--accent);
 }
 @media (min-width: 721px) {
+  #files {
+    width: var(--sidebar-width);
+  }
+  .noFiles #files {
+    transform: translateX(-100%);
+  }
   .reviewing {
     --bottom: 0px;
   }
@@ -881,7 +892,10 @@ main[aria-busy="true"]::before {
   width: min(380px, 94vw);
   margin: 0;
   padding: 0 8px 8px;
-  max-height: calc(var(--screen) - var(--top) - var(--bottom) - 14px);
+  max-height: min(
+    610px,
+    calc(var(--screen) - var(--top) - var(--bottom) - 14px)
+  );
   overflow: hidden;
   transform-origin: top center;
   color: var(--fg);
@@ -996,7 +1010,7 @@ main[aria-busy="true"]::before {
   flex: none;
 }
 .compactDialogs #commands .section,
-.compactDialogs #commands:focus-within #themeField {
+.compactDialogs.keyboardOpen #commands #themeField {
   display: none;
 }
 .compactDialogs #commands {
@@ -1015,7 +1029,7 @@ main[aria-busy="true"]::before {
 @media (max-width: 1000px) {
   body {
     --right: 0px;
-    --left: clamp(236px, 30vw, 268px);
+    --sidebar-width: clamp(236px, 30vw, 268px);
   }
   #outline {
     position: fixed;
@@ -1078,6 +1092,9 @@ main[aria-busy="true"]::before {
     transform-origin: bottom center;
     max-width: 440px;
     margin-left: auto;
+  }
+  .compactDialogs.keyboardOpen #commands {
+    max-height: calc(var(--screen) - var(--bottom) - 16px);
   }
   #themeSelect,
   #commandList button {
