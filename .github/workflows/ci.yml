@@ -77,3 +77,18 @@ jobs:
       - name: Test in Chrome
         if: runner.os == 'Linux'
         run: pnpm --package=playwright@1.66.0 dlx -c 'PW=$(dirname "$(command -v playwright)")/../playwright make browser'
+      - name: Package tested executable
+        shell: python
+        run: |
+          import pathlib, shutil
+          out = pathlib.Path("bundle")
+          out.mkdir()
+          binary = "lumen.exe" if "${{ runner.os }}" == "Windows" else "lumen"
+          shutil.copy2(binary, out)
+          shutil.copytree("licenses", out / "licenses")
+      - name: Upload Lumen
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lumen-${{ matrix.platform }}
+          path: bundle/
+          if-no-files-found: error
