@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://github.com/zerokernhq/lumen/actions/workflows/ci.yml"><img src="https://github.com/zerokernhq/lumen/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
   <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26"><img src="https://img.shields.io/badge/Blood-0.0.26-d65d52" alt="Blood 0.0.26"></a>
-  <a href="#benchmarks"><img src="https://img.shields.io/badge/Linux_x64-1.65_MB-ffcf68" alt="Linux x64 executable size 1.65 MB"></a>
+  <a href="#benchmarks"><img src="https://img.shields.io/badge/Linux_x64-2.41_MB-ffcf68" alt="Linux x64 executable size 2.41 MB"></a>
   <img src="https://img.shields.io/badge/Linux_%C2%B7_macOS_%C2%B7_Windows-383b42" alt="Linux, macOS and Windows">
 </p>
 
@@ -30,9 +30,37 @@ Lumen opens your browser on `127.0.0.1:7878` or the next free port. Use `--no-op
 ## Read and review
 
 - **Navigate** with `Ctrl/⌘ P` for files and `Ctrl/⌘ K` for commands. On phones, use **Menu**. Pin recent projects and choose from 14 themes.
-- **Review** public GitHub, GitLab.com, Codeberg and Bitbucket Cloud links or import a patch. Lumen displays the diff without checking out a branch. Use `--help` for private reviews through `gh` or `glab`.
+- **Preview** Markdown with offline Mermaid diagrams, images, CSV and TSV files.
+- **Review** public GitHub, GitLab.com, Codeberg and Bitbucket Cloud links or import a patch. Open just the diff by default, or create a detached worktree in a trusted clone.
 - **Annotate** a diff line or press `Alt N` in source. Notes stay in your browser. Use `F8` and `Shift F8` to move between open notes.
 - **Inspect Git** with `./lumen . --git` in a trusted checkout. Compare branches, browse history or review unpushed commits against the local tracking reference.
+
+<details>
+<summary>Language tools and phone access</summary>
+
+Run `./lumen . --lsp` in a trusted project. Use `F12` for definitions, `Shift F12` for references and the command menu for hover, callers and diagnostics. Lumen starts the installed language server on demand, including `blood lsp` for Blood files up to 2 MiB. Set `LUMEN_LSP` to override discovery with an absolute executable path. Language servers can run project code.
+
+To read from a phone on a trusted network or VPN, run `./lumen . --share=192.168.1.10 --no-open` with your computer’s private IPv4 address. Open the entire printed link. Anyone with the key can read the directory. HTTP is unencrypted. Stop the process to revoke access. Editing, Git, agents and language servers are disabled while sharing.
+
+</details>
+
+<details>
+<summary>Checkouts, publishing and Git operations</summary>
+
+Use `--pr=URL` or `--mr=URL` for a private patch with `gh` or `glab`. Run `./lumen . --checkout=URL` in a trusted clone whose origin matches the GitHub PR or GitLab.com MR. Lumen fetches missing revisions and reuses a clean detached worktree for that commit. Existing edits are preserved. Use `git worktree list` and `git worktree remove PATH` when finished.
+
+The review panel prepares terminal commands. Each command previews the target and prints a confirmation value. Check the preview before repeating the command with that value.
+
+```sh
+./lumen --comment URL lumen-notes.json   # Use Export review on the current revision
+./lumen --approve URL                     # Or --merge, --squash, GitHub --request-changes URL FILE
+./lumen --push .                          # Current branch to its upstream
+./lumen --rebase . main                   # Rewrites local commits on a clean branch
+```
+
+GitHub receives inline comments. GitLab receives one grouped note identifying the reviewed commit. Push and rebase use your Git configuration and hooks. Resolve rebase conflicts in Git with `git rebase --continue` or `git rebase --abort`.
+
+</details>
 
 <details>
 <summary>Editing, local commits and agent suggestions</summary>
@@ -46,6 +74,10 @@ LUMEN_CLAUDE="$(command -v claude)" ./lumen . --edit --agent=claude
 
 **Ask** sends a note, its path and up to 61 lines (12 KiB) to the configured provider. **Refine** includes up to four follow-ups with suggestion previews. Verify the local checkout matches the review, then use **Apply fix** to save locally. Other local clients can spend your API credits in this mode.
 
+**Batch fixes** sends one open source note per file for up to eight files. Lumen streams progress and lets you accept or discard each suggestion independently. Set `LUMEN_MODEL` to select a model.
+
+For a trusted adapter use `--agent=custom` with an absolute `LUMEN_AGENT` path. Read the UTF-8 prompt from stdin. Its last line contains one JSON context or an array. Return `{"before":"…","after":"…","summary":"…"}` as JSON or an array in input order. Supply adapter credentials through `LUMEN_AGENT_TOKEN`.
+
 </details>
 
 <details>
@@ -57,20 +89,21 @@ Read UTF-8 files up to 16 MiB and edit files up to 1 MiB. Imported patches suppo
 
 ## Build from source
 
-Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Python 3 and Make. Run `make check` on Linux or macOS. For Windows, see the [native build steps](.github/workflows/ci.yml). The [Blood server](src/) embeds the [browser UI](web/) at build time. Icons by [Phosphor](licenses/Phosphor.txt).
+Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Python 3, Make, Node.js 22 and pnpm 12. Run `make check` on Linux or macOS. For Windows, see the [native build steps](.github/workflows/ci.yml). The [Blood server](src/) embeds the [browser UI](web/) at build time. Diagrams by [Pele](licenses/Pele.txt). Icons by [Phosphor](licenses/Phosphor.txt).
 
 ## Benchmarks
 
-Time from browser navigation to the first visible line, excluding server startup. Medians from five fresh Chrome 159 contexts after one warmup on Linux (Xeon Platinum 8488C).
+Time from browser navigation to the first visible line, excluding server startup. Median of nine fresh Chrome 159 contexts per build after one warmup on Linux (Xeon Platinum 8488C).
 
-| Browser editor            | [21 KiB Go file](https://github.com/px0-ai/px0/blob/38fea03/main.go) | 400,000 lines |
-| ------------------------- | -------------------------------------------------------------------: | ------------: |
-| Lumen                     |                                                                79 ms |         92 ms |
-| px0 0.1.21                |                                                               630 ms |        630 ms |
-| OpenVSCode Server 1.109.5 |                                                             2,812 ms |      4,811 ms |
-| code-server 4.151.0       |                                                             3,840 ms |      5,211 ms |
+| Browser editor                                                      | [21 KiB Go file](https://github.com/px0-ai/px0/blob/38fea03/main.go) | 400,000 lines |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------: | ------------: |
+| Lumen                                                               |                                                                79 ms |         79 ms |
+| Lumen [01a4d87](https://github.com/zerokernhq/lumen/commit/01a4d87) |                                                                85 ms |         89 ms |
+| px0 0.1.21                                                          |                                                               331 ms |        337 ms |
+| OpenVSCode Server 1.109.5                                           |                                                             2,812 ms |      4,811 ms |
+| code-server 4.151.0                                                 |                                                             3,840 ms |      5,211 ms |
 
-The stripped Linux x64 build is 1,645,856 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
+The stripped Linux x64 build is 2,413,376 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
 
 <details>
 <summary>More results and methodology</summary>
