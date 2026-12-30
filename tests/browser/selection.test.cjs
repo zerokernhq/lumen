@@ -94,6 +94,24 @@ test("copy and comment on source selections", async (t) => {
           await page.evaluate(() => navigator.clipboard.readText()),
           source.slice(2).join("\n"),
         );
+        if (phone) {
+          await page.evaluate(() =>
+            Object.defineProperty(navigator, "clipboard", { value: undefined }),
+          );
+          await bar.getByText("Copy", { exact: true }).tap();
+          const manual = page.getByRole("textbox", { name: "Selected code" });
+          await manual.waitFor();
+          assert.equal(await manual.inputValue(), source.slice(2).join("\n"));
+          assert.ok(
+            await manual.evaluate(
+              (e) =>
+                e.readOnly &&
+                e.selectionStart === 0 &&
+                e.selectionEnd === e.value.length,
+            ),
+          );
+          await page.tap("#dismiss");
+        }
         await page.keyboard.press("Escape");
         await bar.waitFor({ state: "hidden" });
         if (!phone) {

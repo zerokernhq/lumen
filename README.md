@@ -141,7 +141,7 @@ Time from browser navigation to the first visible line, excluding server startup
 | OpenVSCode Server 1.109.5                                           |                                                             2,812 ms |      4,811 ms |
 | code-server 4.151.0                                                 |                                                             3,840 ms |      5,211 ms |
 
-The stripped Linux x64 build is 2,460,544 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
+The stripped Linux x64 build is 2,460,992 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
 
 <details>
 <summary>More results and methodology</summary>

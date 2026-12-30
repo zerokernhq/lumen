@@ -823,14 +823,29 @@ const dismissSelection = button("", () => {
 });
 dismissSelection.setAttribute("aria-label", "Clear selection");
 dismissSelection.append(glyph("x", 16));
-const copySource = button("Copy", async () => {
+async function copyText(text, label, success) {
   try {
-    await navigator.clipboard.writeText(selectedText());
-    notify("Code copied");
+    await navigator.clipboard.writeText(text);
+    notify(success);
   } catch {
-    notify("Clipboard unavailable");
+    // Browsers can disable clipboard access on a phone using a LAN link.
+    if ($("dialog").open) return;
+    const body = modal("Copy manually");
+    const area = element("textarea", "");
+    area.setAttribute("aria-label", label);
+    area.readOnly = true;
+    area.value = text;
+    body.append(
+      element("p", "Use your device’s copy action on the selected text."),
+      area,
+    );
+    area.focus();
+    area.select();
   }
-});
+}
+const copySource = button("Copy", () =>
+  copyText(selectedText(), "Selected code", "Code copied"),
+);
 copySource.title = shortcut("Ctrl C");
 sourceActions.append(dismissSelection, selectionLabel, copySource);
 $("tools").prepend(sourceActions);
@@ -1740,14 +1755,13 @@ async function showGit() {
     notify("Review unavailable");
   }
 }
-async function copyLocation() {
-  if (!file) return;
-  try {
-    await navigator.clipboard.writeText(file + ":" + (current + 1));
-    notify("Location copied");
-  } catch {
-    notify("Clipboard unavailable");
-  }
+function copyLocation() {
+  if (file)
+    return copyText(
+      file + ":" + (current + 1),
+      "File and line",
+      "Location copied",
+    );
 }
 $("language").onclick = copyLocation;
 const minimap = element("div", "", "minimap");
