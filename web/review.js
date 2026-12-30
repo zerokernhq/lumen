@@ -6,7 +6,7 @@ async function git(op, path, ref = "") {
   const params = new URLSearchParams({ op });
   if (path) params.set("path", path);
   if (ref) params.set("base", ref);
-  const response = await fetch("/api/git?" + params);
+  const response = await localAPI("/api/git?" + params);
   if (!response.ok) throw Error((await response.text()) || "Git unavailable");
   return ["status", "compare", "review", "commits", "ahead"].includes(op)
     ? response.json()
@@ -84,10 +84,13 @@ async function commits(ahead = false, base = "") {
 async function updateStage(path, op, btn) {
   btn.disabled = true;
   try {
-    const res = await fetch("/api/stage?" + new URLSearchParams({ op, path }), {
-      method: "POST",
-      headers: { "X-Lumen": "1", "X-Workspace": workspace },
-    });
+    const res = await localAPI(
+      "/api/stage?" + new URLSearchParams({ op, path }),
+      {
+        method: "POST",
+        headers: { "X-Lumen": "1", "X-Workspace": workspace },
+      },
+    );
     if (!res.ok) throw Error((await res.text()) || "Index change refused");
     notify(op === "stage" ? "File staged" : "File unstaged");
     if (mode === "gitBtn") showGit();
@@ -107,7 +110,7 @@ async function reviewChanges() {
     results.append(
       element(
         "p",
-        "Open a GitHub pull request, GitLab merge request or local patch. To inspect a trusted checkout, start Lumen with --git.",
+        "Open a GitHub, GitLab, Codeberg or Bitbucket review link or a local patch. To inspect a trusted checkout, start Lumen with --git.",
       ),
     );
     return;
@@ -260,7 +263,17 @@ $("patchInput").onchange = async (e) => {
   if (file.size > 4194304) return notify("Patch exceeds 4 MiB");
   await openPatch(file.name, () => file.text());
 };
-$("pullBtn").onclick = () => openPatch(pullURL, readPatch, readReviewTitle());
+async function openInitialReview() {
+  if (
+    pullURL.startsWith("https://codeberg.org/") ||
+    pullURL.startsWith("https://bitbucket.org/")
+  ) {
+    return openReviewURL(pullURL);
+  }
+  return openPatch(pullURL, readPatch, readReviewTitle());
+}
+$("pullBtn").onclick = () =>
+  openInitialReview().catch((error) => notify(error.message));
 
 async function openPatch(label, readPatch, titleRequest) {
   const token = (gitRequest = {}),
@@ -342,13 +355,16 @@ async function openPatch(label, readPatch, titleRequest) {
     };
     const headline = $("reviewHead");
     const hosted = !!titleRequest;
-    const gitlab = hosted && label.startsWith("https://gitlab.com/");
-    const provider = hosted
-      ? gitlab
-        ? "GitLab merge request"
-        : "GitHub pull request"
-      : "Local patch";
-    const parts = hosted ? new URL(label).pathname.slice(1).split("/") : [];
+    const location = hosted ? new URL(label) : null;
+    const gitlab = location?.hostname === "gitlab.com";
+    const provider =
+      {
+        "github.com": "GitHub pull request",
+        "gitlab.com": "GitLab merge request",
+        "codeberg.org": "Codeberg pull request",
+        "bitbucket.org": "Bitbucket pull request",
+      }[location?.hostname] || "Local patch";
+    const parts = hosted ? location.pathname.slice(1).split("/") : [];
     const project = hosted ? parts.slice(0, gitlab ? -3 : -2).join("/") : label;
     const ref = hosted ? (gitlab ? "!" : "#") + parts.at(-1) : "";
     const meta = element("div", "", "changeSource");
@@ -576,6 +592,7 @@ async function openPatch(label, readPatch, titleRequest) {
     returnToPatch = () => results.replaceChildren(...contents);
     returnToPatch();
     show(active < paths.length ? active : 0);
+    return true;
   } catch (e) {
     notify(e.message);
   } finally {
@@ -604,13 +621,13 @@ $("linkBtn").onclick = () => {
   link.type = "url";
   link.enterKeyHint = "go";
   link.autocomplete = "off";
-  link.placeholder = "GitHub PR or GitLab MR URL";
+  link.placeholder = "Pull or merge request URL";
   link.setAttribute("aria-label", "Review URL");
   link.required = true;
   link.maxLength = 1024;
   const help = element(
     "p",
-    "Paste a public link. Your browser requests the diff and review details without credentials.",
+    "Paste a public GitHub, GitLab, Codeberg or Bitbucket link. Your browser requests the review without credentials.",
   );
   const error = element("p", "");
   error.setAttribute("role", "alert");
@@ -635,51 +652,14 @@ $("linkBtn").onclick = () => {
   $("form").onsubmit = async (e) => {
     e.preventDefault();
     if (submit.disabled) return;
-    const url = link.value.trim().split(/[?#]/, 1)[0].replace(/\/$/, "");
     submit.disabled = link.readOnly = true;
     submit.setAttribute("aria-busy", "true");
     error.textContent = "";
     try {
-      const check = await fetch("/api/review-url?url=" + encode(url), {
-        signal: abort.signal,
+      await openReviewURL(link.value, abort.signal, () => {
+        $("dialog").removeEventListener("close", cancel);
+        $("dialog").close();
       });
-      if (!check.ok)
-        throw Error(
-          "Use a GitHub pull request or GitLab.com merge request link.",
-        );
-      const target = await check.text();
-      const options = {
-        credentials: "omit",
-        redirect: "error",
-        referrerPolicy: "no-referrer",
-        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15000)]),
-      };
-      const title = fetch(target.replace(/\/raw_diffs$/, ""), {
-        ...options,
-        headers: { Accept: "application/json" },
-      })
-        .then(async (response) => {
-          if (!response.ok) return "";
-          return JSON.parse(await readReview(response, 1)).title;
-        })
-        .catch(() => "");
-      const response = await fetch(target, {
-        ...options,
-        headers: target.startsWith("https://api.github.com/")
-          ? { Accept: "application/vnd.github.diff" }
-          : {},
-      });
-      if (!response.ok)
-        throw Error(
-          "Diff unavailable. Check access or use the CLI for private reviews.",
-        );
-      const text = await readReview(response, 4);
-      if (!text.startsWith("diff --git "))
-        throw Error("No unified diff available for this review.");
-      if (abort.signal.aborted) return;
-      $("dialog").removeEventListener("close", cancel);
-      $("dialog").close();
-      await openPatch(url, () => text, title);
     } catch (e) {
       if (!abort.signal.aborted)
         error.textContent =
@@ -692,3 +672,68 @@ $("linkBtn").onclick = () => {
     }
   };
 };
+
+async function openReviewURL(value, signal, onReady) {
+  const url = value.trim().split(/[?#]/, 1)[0].replace(/\/$/, "");
+  const selected = request,
+    startMode = mode;
+  const check = await localAPI("/api/review-url?url=" + encode(url), {
+    signal,
+  });
+  if (!check.ok)
+    throw Error(
+      "Use a GitHub, GitLab.com, Codeberg or Bitbucket Cloud review link.",
+    );
+  const target = await check.text();
+  const timeout = AbortSignal.timeout(15000);
+  const options = {
+    credentials: "omit",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  };
+  const details = fetch(target.replace(/(?:\/raw_diffs|\.diff|\/diff)$/, ""), {
+    ...options,
+    headers: { Accept: "application/json" },
+  })
+    .then(async (response) =>
+      response.ok ? JSON.parse(await readReview(response, 1)) : null,
+    )
+    .catch(() => null);
+  let patch = target;
+  // Bitbucket's PR diff route redirects. Use the exact same-repository API
+  // link from the metadata instead of allowing arbitrary redirects.
+  if (target.startsWith("https://api.bitbucket.org/")) {
+    const href = (await details)?.links?.diff?.href;
+    const prefix =
+      target.slice(0, target.lastIndexOf("/pullrequests/")) + "/diff/";
+    if (
+      typeof href !== "string" ||
+      !href.startsWith(prefix) ||
+      !new URL(href).href.startsWith(prefix)
+    ) {
+      throw Error("Bitbucket diff unavailable. Check public access.");
+    }
+    patch = href;
+  }
+  const response = await fetch(patch, {
+    ...options,
+    headers: target.startsWith("https://api.github.com/")
+      ? { Accept: "application/vnd.github.diff" }
+      : {},
+  });
+  if (!response.ok)
+    throw Error("Diff unavailable. Check access or use a local patch.");
+  const text = await readReview(response, 4);
+  if (!text.startsWith("diff --git "))
+    throw Error("No unified diff available for this review.");
+  if (signal?.aborted || selected !== request || startMode !== mode)
+    return false;
+  onReady?.();
+  if (mode !== "gitBtn") await side("gitBtn", true);
+  return !!(await openPatch(
+    url,
+    () => text,
+    details.then((data) => data?.title),
+  ));
+}

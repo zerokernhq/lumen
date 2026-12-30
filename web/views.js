@@ -488,7 +488,10 @@
     };
     image.onerror = () =>
       root.replaceChildren(node("p", "Image unavailable or unsupported"));
-    image.src = "/api/image?path=" + encodeURIComponent(path);
+    const folder = new URLSearchParams(location.search).get("project");
+    image.src =
+      "/api/image?path=" +
+      encodeURIComponent(folder && folder !== "." ? folder + "/" + path : path);
     toolbar.append(size);
     stage.append(image);
     root.append(toolbar, stage);

@@ -112,7 +112,7 @@ async function editableText(path, stamp) {
   let original,
     bom = "",
     eol = "\n";
-  const response = await fetch("/api/file?path=" + encode(path));
+  const response = await localAPI("/api/file?path=" + encode(path));
 
   if (!response.ok || (response.headers.get("X-Revision") !== stamp && stamp))
     throw Error("Source changed. Refresh before editing.");
@@ -132,7 +132,7 @@ async function editableText(path, stamp) {
   return { original, bom, eol, stamp: response.headers.get("X-Revision") };
 }
 function saveText(target, stamp, body) {
-  return fetch("/api/save?path=" + encode(target), {
+  return localAPI("/api/save?path=" + encode(target), {
     method: "POST",
     headers: {
       "X-Revision": stamp,

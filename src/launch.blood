@@ -1,0 +1,173 @@
+namespace lumen
+
+pub struct Launch {
+    target: str = "",
+    port: u16 = 7878,
+    git: bool = false,
+    edit: bool = false,
+    pull: str = "",
+    agent: str = "",
+    browser: bool = false,
+    workbench: bool = false,
+}
+
+pub fn launch_options() -> Option<Launch> needs { std.sys.Env, std.sys.Stdio } {
+    let options = Launch {}
+    let has_target = false
+    let has_port = false
+    let positional_port = false
+    let auto_open = true
+    let i: u64 = 0
+    loop {
+        let .Some(arg) = std.sys.Env.arg(i) else { break }
+        i += 1
+        if arg == "--git" && !options.git { options.git = true }
+        else if arg == "--edit" && !options.edit { options.edit = true }
+        else if arg == "--workbench" && !options.workbench { options.workbench = true }
+        else if (arg == "--no-open" || arg == "-no-open" || arg == "--open") && auto_open {
+            auto_open = false
+            options.browser = arg == "--open"
+        } else if (arg == "--agent=codex" || arg == "--agent=claude") && options.agent.is_empty() {
+            options.agent = arg[8..arg.len()].clone()
+        } else if (arg.starts_with("--pr=") || arg.starts_with("--mr=")) && options.pull.is_empty() && arg.len() > 5 {
+            options.pull = arg[5..arg.len()].clone()
+        } else if !arg.starts_with("-") && !has_target && !arg.is_empty() {
+            has_target = true
+            if arg.starts_with("https://") {
+                if !options.pull.is_empty() { return .None }
+                options.pull = move arg
+            } else { options.target = move arg }
+        } else if !has_port {
+            let text = if arg == "--port" || arg == "-port" {
+                let value = std.sys.Env.arg(i) ?? ""
+                i += 1
+                move value
+            } else if arg.starts_with("--port=") || arg.starts_with("-port=") {
+                arg[(arg.find("=") ?? 0) + 1..arg.len()].clone()
+            } else if has_target {
+                positional_port = true
+                move arg
+            } else { return .None }
+            let value = std.num.parse_u64(text) ?? 65536
+            if value > 65535 { return .None }
+            has_port = true
+            options.port = value.to_u16()
+        } else { return .None }
+    }
+    if !options.pull.is_empty() {
+        if options.workbench || (options.target.is_empty() && (options.git || options.edit)) { return .None }
+    } else if options.target.is_empty() { options.workbench = true }
+    if auto_open && !positional_port { options.browser = std.sys.Stdio.is_tty(1) }
+    .Some(move options)
+}
+
+priv fn suffix_number(path: str) -> Option<(str, u64)> {
+    let .Ok(pos) = try path.rfind(":") else { return .None }
+    if pos == 0 || (pos == 1 && std.os.target() is .Windows) { return .None }
+    let number = std.num.parse_u64(path[pos + 1..path.len()]) ?? 0
+    if number == 0 { return .None }
+    .Some((path[0..pos].clone(), number))
+}
+
+priv fn split_target(target: str) -> (str, u64) needs { std.sys.Fs } {
+    if std.sys.Fs.exists(target) ?? false { return (target.clone(), 0) }
+    if suffix_number(target) is .Some((path, line)) {
+        if suffix_number(path) is .Some((file, row)) && (std.sys.Fs.exists(file) ?? false) {
+            return (move file, row)
+        }
+        return (move path, line)
+    }
+    (target.clone(), 0)
+}
+
+// Discover a repository without invoking Git or following a .git file.
+priv fn file_root(path: str, relative: bool) -> str needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
+    let parent = std.path.parent_in(flavor, path) ?? "."
+    let dir = parent.clone()
+    loop {
+        let marker = std.path.join_in(flavor, dir, ".git")
+        if (try std.sys.Fs.stat(marker)) is .Ok(info) && (info.kind == .Dir || info.kind == .File) {
+            return move dir
+        }
+        let .Ok(next) = try std.path.parent_in(flavor, dir) else { break }
+        if next.is_empty() || next == dir { break }
+        dir = move next
+    }
+    if relative {
+        let cwd = std.sys.Fs.resolve(".") ?? "."
+        let child = std.path.relative_in(flavor, cwd, path)
+        if !std.path.is_abs_in(flavor, child) && child != ".." && !child.starts_with("../") && !child.starts_with("..\\") {
+            return move cwd
+        }
+    }
+    move parent
+}
+
+pub fn resolve_target(target: str) -> Option<(str, str)> needs { std.sys.Fs } {
+    if target.is_empty() || target == "." { return .Some((".", "")) }
+    let (file, line) = split_target(target)
+    let .Ok(info) = try std.sys.Fs.stat(file) else { return .None }
+    if info.kind == .Dir && line == 0 { return .Some((move file, "")) }
+    if info.kind != .File { return .None }
+    let .Ok(absolute) = try std.sys.Fs.resolve(file) else { return .None }
+    let flavor = std.path.host_flavor()
+    let relative = !std.path.is_abs_in(flavor, file)
+    if relative {
+        // A link in a relative file path must not silently select a different workspace.
+        let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return .None }
+        let candidate = std.path.join_in(flavor, cwd, file)
+        if std.path.normalize_in(flavor, candidate) != absolute { return .None }
+    }
+    let root = file_root(absolute, relative)
+    let rel = std.path.relative_in(flavor, root, absolute)
+    if std.os.target() is .Windows { rel = rel.replace("\\", "/") }
+    if !allowed(rel) { return .None }
+    let query = "?path="
+    std.url.encode_component(mut query, rel)
+    if line > 0 { query.push("&line=$line") }
+    .Some((move root, move query))
+}
+
+pub fn listen_local(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    if port > 0 {
+        for i in 0u64..100u64 {
+            let candidate = port.to_u64() + i
+            if candidate > 65535 { break }
+            match try http.listen(candidate.to_u16()) {
+                .Ok(fd) => return move fd,
+                .Err(err) => if err.kind != (std.sys.IoKind.Other { code: std.os.EADDRINUSE }) { fail err },
+            }
+        }
+    }
+    http.listen(0)?
+}
+
+pub fn browser_command(url: str) -> Option<std.sys.Command> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    let custom = std.sys.Env.var("BROWSER") ?? ""
+    let system = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
+    let binary = if !custom.is_empty() {
+        std.sys.which(custom, .BinaryOnly) ?? ""
+    } else {
+        match std.os.target() {
+            .Windows => "$system\\System32\\rundll32.exe",
+            .MacOs => "/usr/bin/open",
+            _ => "/usr/bin/xdg-open",
+        }
+    }
+    if !std.path.is_abs_in(std.path.host_flavor(), binary) {
+        std.sys.Stdio.eprintln("Browser unavailable. Open the printed URL manually.")
+        return .None
+    }
+    let cmd = std.sys.command(binary)
+    cmd.args = if std.os.target() is .Windows && custom.is_empty() {
+        ["url.dll,FileProtocolHandler", url.clone()]
+    } else { [url.clone()] }
+    cmd.cwd = if std.os.target() is .Windows { move system } else { "/" }
+    .Some(move cmd)
+}
+
+pub fn open_browser(cmd: std.sys.Command) needs { std.sys.Process, std.sys.Stdio } {
+    if (try std.sys.run_bytes(cmd, 4096)) is .Ok(result) && result.status == .Code(0) { return }
+    std.sys.Stdio.eprintln("Could not launch the browser. Open the printed URL manually.")
+}

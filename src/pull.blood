@@ -10,6 +10,10 @@ priv fn project_name(value: str, owner: bool) -> bool {
     true
 }
 
+priv fn browser_review(url: str) -> bool {
+    url.starts_with("https://codeberg.org/") || url.starts_with("https://bitbucket.org/")
+}
+
 pub fn pull_endpoint(url: str) -> Option<str> {
     if url.len() > 1024 { return .None }
     if (try std.text.strip_prefix(url, "https://gitlab.com/")) is .Ok(path) {
@@ -29,6 +33,16 @@ pub fn pull_endpoint(url: str) -> Option<str> {
         }
         return .Some("projects/$project/merge_requests/$number/raw_diffs")
     }
+    if browser_review(url) {
+        let codeberg = url.starts_with("https://codeberg.org/")
+        let parts = url.split("/")
+        let route = if codeberg { "pulls" } else { "pull-requests" }
+        if parts.len() != 7 || parts[5] != route || !project_name(parts[3], false) || !project_name(parts[4], false) { return .None }
+        let number = std.num.parse_u64(parts[6]) ?? 0
+        if number == 0 || "$number" != parts[6] { return .None }
+        if codeberg { return .Some("https://codeberg.org/api/v1/repos/${parts[3]}/${parts[4]}/pulls/$number.diff") }
+        return .Some("https://api.bitbucket.org/2.0/repositories/${parts[3]}/${parts[4]}/pullrequests/$number/diff")
+    }
     let .Ok(path) = try std.text.strip_prefix(url, "https://github.com/") else { return .None }
     let parts = path.split("/")
     if parts.len() != 4 || parts[2] != "pull" || !project_name(parts[0], true) || !project_name(parts[1], false) { return .None }
@@ -38,7 +52,7 @@ pub fn pull_endpoint(url: str) -> Option<str> {
 }
 
 priv fn review_command(url: str, metadata: bool) -> Result<std.sys.Command, str> needs { std.sys.Env } {
-    let .Some(endpoint) = pull_endpoint(url) else { return .Err("Expected a GitHub pull request or GitLab.com merge request URL") }
+    let .Some(endpoint) = pull_endpoint(url) else { return .Err("Expected a GitHub, GitLab.com, Codeberg or Bitbucket Cloud review URL") }
     let gitlab = url.starts_with("https://gitlab.com/")
     let setting = if gitlab { "LUMEN_GLAB" } else { "LUMEN_GH" }
     let program = if gitlab { "glab" } else { "gh" }
@@ -98,6 +112,7 @@ priv struct ReviewMetadata { title: str }
 // Title lookup is optional. Never forward the rest of the metadata or a CLI
 // diagnostic to the local viewer, even when the diff itself was accessible.
 pub fn pull_title(url: str) -> str needs { std.sys.Process, std.sys.Env } {
+    if browser_review(url) { return "" }
     let .Ok(cmd) = review_command(url, true) else { return "" }
     let .Ok(answer) = try std.sys.run_bytes(cmd, 1048576) else { return "" }
     if answer.timed_out || answer.truncated || answer.status != .Code(0) { return "" }
@@ -108,6 +123,11 @@ pub fn pull_title(url: str) -> str needs { std.sys.Process, std.sys.Env } {
 }
 
 pub fn pull_patch(url: str) -> Result<str, str> needs { std.sys.Process, std.sys.Env } {
+    // These providers use credentialless browser requests even on CLI startup.
+    if browser_review(url) {
+        if pull_endpoint(url).is_none() { return .Err("Invalid public pull request URL") }
+        return .Ok("")
+    }
     let gitlab = url.starts_with("https://gitlab.com/")
     let provider = if gitlab { "GitLab" } else { "GitHub" }
     let setting = if gitlab { "LUMEN_GLAB" } else { "LUMEN_GH" }
@@ -135,6 +155,7 @@ pub fn public_diff(req: http.Request) -> http.Response {
     let raw = std.text.from_utf8_slice(req.query()) ?? ""
     let .Ok(link) = try http.parse_query<ReviewLink>(raw) else { return http.Response.status(400) }
     let .Some(endpoint) = pull_endpoint(link.url) else { return http.Response.status(400) }
+    if browser_review(link.url) { return http.Response.ok(move endpoint) }
     if link.url.starts_with("https://gitlab.com/") {
         return http.Response.ok("https://gitlab.com/api/v4/$endpoint")
     }

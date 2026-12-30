@@ -137,3 +137,16 @@ pub fn collect(root: Root, prefix: str, depth: u64, mut paths: Vec<str>, mut bud
     defer std.os.DirFd.close_quiet(move dir)
     walk(dir, prefix, depth, mut paths, mut budget)
 }
+
+pub fn project_names(root: Root) -> Vec<str> needs { std.os.Libc } fails { std.sys.IoError } {
+    let dir = checked_root(root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let names: Vec<str> = []
+    let entries = dir.list_dir() ?? []
+    for entry in entries {
+        if entry.kind == .Dir && visible(entry.name) {
+            names.push(entry.name.clone())
+        }
+    }
+    names
+}

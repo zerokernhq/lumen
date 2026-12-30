@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Projects · Lumen</title>
+    <link rel="icon" href="/logo.svg" />
+    <style>
+      /* projects.css */
+    </style>
+    <script defer src="/projects.js"></script>
+  </head>
+  <body data-root="LUMEN_ROOT_ID">
+    <header>
+      <img src="/logo.svg" width="34" height="34" alt="" />Lumen
+      <span>Projects</span
+      ><a href="/?project=." id="current">Open current folder</a>
+    </header>
+    <main>
+      <h1>Open a project</h1>
+      <form id="launch">
+        <label for="projectPath">Folder or review link</label>
+        <div class="search">
+          <svg width="21" height="21" aria-hidden="true">
+            <use href="#lu-magnifying-glass" />
+          </svg>
+          <input
+            id="projectPath"
+            placeholder="Find a folder or paste a review link"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            enterkeyhint="go"
+            maxlength="4096"
+          />
+          <button class="submit">Open</button>
+        </div>
+      </form>
+      <p role="status" id="status"></p>
+      <section id="saved">
+        <h2>Recent</h2>
+        <div id="recent"></div>
+      </section>
+      <section>
+        <h2 id="location">Folders</h2>
+        <div id="folders"></div>
+      </section>
+    </main>
+  </body>
+</html>

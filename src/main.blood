@@ -95,7 +95,53 @@ priv fn file_response(dir: Root, req: http.Request) -> http.Response needs { std
     read_source(dir, query.path, req.route_id.to_u64()) ?? http.Response.text(404, "Cannot read file (16 MiB maximum)")
 }
 
-priv layer Reader(root: Root, host: str, workspace: str, git: bool, edit: bool, pull: str, patch: str, review_title: str, agent: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>): http.App needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } {
+priv struct ProjectMode { git: bool, edit: bool, pull: str, agent: str, review_only: bool, workbench: bool }
+
+priv fn scoped_response(root: Root, scope: str, req: http.Request, mode: ProjectMode, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>) -> http.Response needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } fails { std.sys.IoError } {
+    let .Ok(query) = try http.parse_query<FileQuery>(scope) else { return http.Response.status(404) }
+    if !allowed(query.path) { return http.Response.status(404) }
+    let fd = parent_dir(root, "${query.path}/_")?
+    defer std.os.DirFd.close_quiet(move fd)
+    let info = root_info(fd)?
+    if info.file_id().is_none() { return http.Response.status(404) }
+    let project = Root { path: root_path("${root.path}/${query.path}", fd), id: info.file_id() }
+    project_response(project, "${info.dev}-${info.inode}-${info.inode_hi}", req, mode, jobs, pending)
+}
+
+priv fn project_response(root: Root, workspace: str, req: http.Request, mode: ProjectMode, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>) -> http.Response needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } {
+    if mode.review_only && req.route_id != 1 { return http.Response.status(403) }
+    if req.route_id == 12 || req.route_id == 13 || req.route_id == 20 {
+        let fallback = if mode.workbench || req.route_id == 20 { "" } else { workspace.clone() }
+        if (req.header("X-Workspace") ?? fallback) != workspace { return http.Response.status(409) }
+    }
+    match req.route_id {
+        1 => {
+            let paths: Vec<str> = []
+            let budget: u64 = 150000
+            if !mode.review_only { collect(root, "", 0, mut paths, mut budget) }
+            http.Response.json(200, paths)
+                .with_header("X-Workspace", workspace)
+                .with_header("X-Pull", mode.pull)
+                .with_header("X-Agent", mode.agent)
+                .with_header("X-Edit", if mode.edit { "true" } else { "false" })
+                .with_header("X-Index-Limit", if budget == 0 { "true" } else { "false" })
+                .with_header("X-Git", if mode.git { "true" } else { "false" })
+        }
+        2 => file_response(root, req)
+        3 => file_response(root, req)
+        4 => file_response(root, req)
+        5 => if mode.git && root_matches(root) { git_response(root.path, req) } else { http.Response.status(403) }
+        8 => file_response(root, req)
+        12 => save_response(root, req)
+        13 => if mode.git && root_matches(root) { stage_response(root.path, req) } else { http.Response.status(403) }
+        16 => search_response(root, req)
+        20 => suggest(root, req, jobs, pending) ?? http.Response.text(404, "Source unavailable")
+        21 => http.Response.json(200, project_names(root) ?? [])
+        _ => http.Response.status(404)
+    }
+}
+
+priv layer Reader(root: Root, host: str, workspace: str, git: bool, edit: bool, pull: str, patch: str, review_title: str, agent: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>, review_only: bool, workbench: bool): http.App needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, "/api/files", 1)?
@@ -118,6 +164,9 @@ priv layer Reader(root: Root, host: str, workspace: str, git: bool, edit: bool, 
         b.add(.Get, "/api/review-title", 18)?
         b.add(.Get, "/api/review-url", 19)?
         b.add(.Post, "/api/suggest", 20)?
+        b.add(.Get, "/api/projects", 21)?
+        b.add(.Get, "/projects.js", 22)?
+        b.add(.Get, "/logo.svg", 23)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -127,87 +176,80 @@ priv layer Reader(root: Root, host: str, workspace: str, git: bool, edit: bool, 
         }
         if http.unmatched_response(req) is .Some(answer) { return answer }
         if req.route_id == 20 && (agent.is_empty() || (req.header("X-Agent") ?? "") != agent) { return http.Response.status(403) }
-        if req.route_id == 20 && (req.header("X-Workspace") ?? "") != workspace { return http.Response.status(409) }
         if req.route_id == 12 || req.route_id == 13 || req.route_id == 20 {
-            if (req.header("X-Workspace") ?? workspace) != workspace { return http.Response.status(409) }
             if !edit || (req.header("Origin") ?? "") != "http://$host" || (req.header("X-Lumen") ?? "") != "1" {
                 return http.Response.status(403)
             }
         }
+        let scope = req.header("X-Lumen-Project") ?? ""
+        if !workbench && (!scope.is_empty() || req.route_id == 21) { return http.Response.status(403) }
+        let mode = ProjectMode { git: git, edit: edit, pull: pull.clone(), agent: agent.clone(), review_only: review_only, workbench: workbench }
         let response = match req.route_id {
-            1 => {
-                let paths: Vec<str> = []
-                let budget: u64 = 150000
-                collect(root, "", 0, mut paths, mut budget)
-                http.Response.json(200, paths)
-                    .with_header("X-Workspace", workspace)
-                    .with_header("X-Pull", pull)
-                    .with_header("X-Agent", agent)
-                    .with_header("X-Edit", if edit { "true" } else { "false" })
-                    .with_header("X-Index-Limit", if budget == 0 { "true" } else { "false" })
-                    .with_header("X-Git", if git { "true" } else { "false" })
-            }
-            2 => file_response(root, req)
-            3 => file_response(root, req)
-            4 => file_response(root, req)
-            5 => if git && root_matches(root) { git_response(root.path, req) } else { http.Response.status(403) }
             6 => http.Response.ok(views_js()).with_content_type("text/javascript; charset=utf-8")
             7 => http.Response.ok(views_css()).with_content_type("text/css; charset=utf-8")
-            8 => file_response(root, req)
             9 => http.Response.ok(search_js()).with_content_type("text/javascript; charset=utf-8")
             10 => http.Response.ok(diff_js()).with_content_type("text/javascript; charset=utf-8")
             11 => http.Response.ok(diff_css()).with_content_type("text/css; charset=utf-8")
-            12 => save_response(root, req)
-            13 => if git && root_matches(root) { stage_response(root.path, req) } else { http.Response.status(403) }
             14 => http.Response.ok(actions_js()).with_content_type("text/javascript; charset=utf-8")
             15 => http.Response.ok(review_js()).with_content_type("text/javascript; charset=utf-8")
-            16 => search_response(root, req)
             17 => if pull.is_empty() { http.Response.status(404) } else { http.Response.ok(patch.clone()) }
             18 => if pull.is_empty() { http.Response.status(404) } else { http.Response.ok(review_title.clone()) }
             19 => public_diff(req)
-            20 => suggest(root, req, jobs, pending) ?? http.Response.text(404, "Source unavailable")
-            _ => http.Response.ok(page().replace("LUMEN_INITIAL", initial(root, req) ?? "null")).with_content_type("text/html; charset=utf-8")
+            22 => http.Response.ok(projects_js()).with_content_type("text/javascript; charset=utf-8")
+            23 => http.Response.ok(logo_svg()).with_content_type("image/svg+xml")
+            0 => {
+                if workbench && req.query().len() == 0 {
+                    http.Response.ok(projects_html().replace("LUMEN_ROOT_ID", workspace)).with_content_type("text/html; charset=utf-8")
+                } else {
+                    let data = if workbench || review_only { "null" } else { initial(root, req) ?? "null" }
+                    http.Response.ok(page().replace("LUMEN_INITIAL", data)).with_content_type("text/html; charset=utf-8")
+                }
+            }
+            _ => if scope.is_empty() {
+                project_response(root, workspace, req, mode, jobs, pending)
+            } else {
+                scoped_response(root, scope, req, mode, jobs, pending) ?? http.Response.status(404)
+            }
         }
         let hash = script_hash()
         response.with_header("Cache-Control", "no-store")
             .with_header("X-Content-Type-Options", "nosniff")
-            .with_header("Content-Security-Policy", "default-src 'none'; script-src 'sha256-$hash' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data:; connect-src 'self' https://api.github.com https://gitlab.com; worker-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            .with_header("Content-Security-Policy", "default-src 'none'; script-src 'sha256-$hash' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data:; connect-src 'self' https://api.github.com https://gitlab.com https://codeberg.org https://api.bitbucket.org; worker-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
     }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
     provide { std.sys.Host, std.os.Libc, WinEdit, std.Unsafe, std.tasks.Tasks = std.tasks.PoolTasks } {
-        let root = std.sys.Env.arg(0) ?? "."
-        if root == "--help" || root == "-h" {
-            std.sys.Stdio.write_out("Usage: lumen [directory] [port] [--git] [--edit] [--agent=codex|claude] [--pr=URL | --mr=URL]\nRead-only local browser on 127.0.0.1, default port 7878.\nUse --git only with a trusted checkout and Git executable (LUMEN_GIT can specify an absolute path).\n--edit allows any local client to change visible files, and stage with --git. Use only on a trusted machine with backed-up files.\n--agent=codex or --agent=claude requires --edit and a trusted absolute LUMEN_CODEX or LUMEN_CLAUDE executable path. Any local client can send a file excerpt and comment to the provider at your expense.\n--pr=https://github.com/OWNER/REPO/pull/NUMBER fetches one patch with gh (LUMEN_GH sets its path).\n--mr=https://gitlab.com/GROUP/PROJECT/-/merge_requests/NUMBER uses glab (LUMEN_GLAB sets its path).\nThe selected title and patch will be readable by local users.\nlumen --ask DIRECTORY NOTES.json sends exported notes to Codex in read-only mode. Set LUMEN_CODEX to the executable path. Use only with a trusted workspace and notes you can share with your model provider. Notes appear in process arguments.\nCtrl+K opens commands. Ctrl+P finds files. Ctrl+Shift+F searches the workspace.\nVisible UTF-8 files up to 16 MiB. Dot paths skipped. Git ignore files are not applied.\nOnly share a directory whose contents you trust all local users to read.\n")?
+        let first = std.sys.Env.arg(0) ?? ""
+        if first == "--version" || first == "-v" {
+            std.sys.Stdio.write_out("lumen 0.1.0-dev\n")?
             return 0
         }
-        if root == "--ask" {
+        if first == "--help" || first == "-h" {
+            std.sys.Stdio.write_out("Usage: lumen [directory | file[:line[:column]] | PR_URL] [port] [--git] [--edit] [--agent=codex|claude] [--pr=URL | --mr=URL]\nRead-only local browser on 127.0.0.1, default port 7878. --port 0 picks a free port.\nNo target or --workbench opens the project picker. Files open in their Git checkout, working directory or containing folder.\nAn interactive terminal launches a browser. Override with --open or --no-open. Use --version to show the version.\nUse --git only with a trusted checkout and Git executable (LUMEN_GIT can specify an absolute path).\n--edit allows any local client to change visible files, and stage with --git. Use only on a trusted machine with backed-up files.\n--agent=codex or --agent=claude requires --edit and a trusted absolute LUMEN_CODEX or LUMEN_CLAUDE executable path. Any local client can send a file excerpt and comment to the provider at your expense.\n--pr=https://github.com/OWNER/REPO/pull/NUMBER fetches one patch with gh (LUMEN_GH sets its path).\n--mr=https://gitlab.com/GROUP/PROJECT/-/merge_requests/NUMBER uses glab (LUMEN_GLAB sets its path).\nPublic reviews also accept https://codeberg.org/OWNER/REPO/pulls/NUMBER and https://bitbucket.org/WORKSPACE/REPO/pull-requests/NUMBER.\nThe selected title and patch will be readable by local users.\nlumen --ask DIRECTORY NOTES.json sends exported notes to Codex in read-only mode. Set LUMEN_CODEX to the executable path. Use only with a trusted workspace and notes you can share with your model provider. Notes appear in process arguments.\nCtrl+K opens commands. Ctrl+P finds files. Ctrl+Shift+F searches the workspace.\nVisible UTF-8 files up to 16 MiB. Dot paths skipped. Git ignore files are not applied.\nOnly share a directory whose contents you trust all local users to read.\n")?
+            return 0
+        }
+        if first == "--ask" {
             if std.sys.Env.arg(3).is_some() || std.sys.Env.arg(2).is_none() { return 2 }
             return ask(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")?
         }
-        let port = std.num.parse_u64(std.sys.Env.arg(1) ?? "7878") ?? 0
-        let git = false
-        let edit = false
-        let pull = ""
-        let agent = ""
-        let valid = port > 0 && port <= 65535
-        for i in 2u64..7u64 {
-            let .Some(flag) = std.sys.Env.arg(i) else { break }
-            if flag == "--git" && !git { git = true }
-            else if flag == "--edit" && !edit { edit = true }
-            else if flag == "--agent=codex" && agent.is_empty() { agent = "codex" }
-            else if flag == "--agent=claude" && agent.is_empty() { agent = "claude" }
-            else if (flag.starts_with("--pr=") || flag.starts_with("--mr=")) && pull.is_empty() && flag.len() > 5 { pull = flag[5..flag.len()].clone() }
-            else { valid = false }
+        let .Some(options) = launch_options() else {
+            std.sys.Stdio.eprintln("Invalid arguments. Run lumen --help for usage.")
+            return 2
         }
+        let .Some((root, query)) = resolve_target(options.target) else {
+            std.sys.Stdio.eprintln("Choose a local directory or a visible source file.")
+            return 2
+        }
+        let edit = options.edit
+        let git = options.git
+        let agent = options.agent
+        let pull = options.pull
+        let review_only = !pull.is_empty() && options.target.is_empty()
+        if !query.is_empty() && (!pull.is_empty() || options.workbench) { return 2 }
         let program = agent_program(agent)
         if !agent.is_empty() && (!edit || program.is_empty()) {
             std.sys.Stdio.eprintln("--agent requires --edit and an absolute path to the trusted executable in LUMEN_CODEX or LUMEN_CLAUDE")
-            return 2
-        }
-        if !valid {
-            std.sys.Stdio.eprintln("Usage: lumen [directory] [port 1-65535] [--git] [--edit] [--agent=codex|claude] [--pr=URL | --mr=URL]")
             return 2
         }
         if edit && !editing_supported() {
@@ -216,7 +258,6 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         }
         let fd = open_root(root)?
         defer std.os.DirFd.close_quiet(move fd)
-        let host = "127.0.0.1:$port"
         let info = root_info(fd)?
         if info.file_id().is_none() {
             std.sys.Stdio.eprintln("Cannot verify workspace identity")
@@ -239,17 +280,27 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         defer std.sync.Shared.release_mutex<Pending>(move pending)
         let directory = Root { path: root_path(root, fd), id: info.file_id() }
         let workspace = "${info.dev}-${info.inode}-${info.inode_hi}"
-        provide { Reader(directory, host, workspace, git, edit, pull, patch, title, agent, jobs, pending) } {
-            run_server(port.to_u16(), host, agent, program, jobs, pending)?
+        let listener = listen_local(options.port)?
+        defer std.sys.Net.close(move listener) ?? ()
+        let port = std.sys.Net.local_port(listener)?
+        let host = "127.0.0.1:$port"
+        let url = "http://$host/$query"
+        std.sys.Stdio.write_out("$url\n")?
+        provide { Reader(directory, host, workspace, git, edit, pull, patch, title, agent, jobs, pending, review_only, options.workbench) } {
+            if options.browser && browser_command(url) is .Some(command) {
+                scope {
+                    let opener = fork { open_browser(command) }
+                    let result: Option<()> = try run_server(listener, agent, program, jobs, pending)
+                    std.tasks.Task.join_ok<()>(move opener)
+                    if result.is_none() { fail std.sys.io(.Invalid, "HTTP server") }
+                }
+            } else { run_server(listener, agent, program, jobs, pending)? }
         }
     }
     0
 }
 
-priv fn run_server(port: u16, host: str, agent: str, program: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>) needs { http.App, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
-    let listener = http.listen(port)?
-    defer std.sys.Net.close(move listener) ?? ()
-    std.sys.Stdio.write_out("http://$host/\n")?
+priv fn run_server(listener: std.os.Fd, agent: str, program: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>) needs { http.App, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
     if agent.is_empty() {
         http.serve_on(listener, http.ServeOptions {}, { _ => .Continue })?
     } else {

@@ -1,5 +1,36 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
+const launchParams = new URLSearchParams(location.search);
+const project = launchParams.get("project");
+const projectHeader =
+  project && project !== "."
+    ? { "X-Lumen-Project": "path=" + encodeURIComponent(project) }
+    : {};
+function localAPI(url, options = {}) {
+  return fetch(
+    url,
+    project
+      ? { ...options, headers: { ...options.headers, ...projectHeader } }
+      : options,
+  );
+}
+function fileURL(path, line) {
+  const params = [];
+  if (project) params.push("project=" + encodeURIComponent(project));
+  if (path) params.push("path=" + encodeURIComponent(path));
+  if (line) params.push("line=" + line);
+  return params.length ? "?" + params.join("&") : location.pathname;
+}
+if (project) {
+  const home = document.createElement("a");
+  home.href = "/";
+  home.setAttribute("aria-label", "Projects");
+  home.title = "Back to projects";
+  const brand = document.querySelector("header strong");
+  home.append(...brand.childNodes);
+  brand.append(home);
+  if (project !== ".") document.title = project + " · Lumen";
+}
 const viewer = $("viewer"),
   rows = $("rows"),
   filter = $("filter"),
@@ -371,7 +402,7 @@ function closeTab(path) {
     lines = [];
     loaded = false;
     revision = "";
-    history.replaceState(null, "", location.pathname);
+    history.replaceState(null, "", fileURL());
     sourceView();
     $("symbols").replaceChildren();
     $("path").replaceChildren();
@@ -855,7 +886,7 @@ function jump(i) {
     viewer.scrollTop = Math.max(0, top - viewer.clientHeight / 3);
   if (file) {
     positions.set(file, current + 1);
-    const url = "?path=" + encode(file) + "&line=" + (current + 1);
+    const url = fileURL(file, current + 1);
     if (location.search !== url) history.replaceState(null, "", url);
   }
   render(true);
@@ -1526,6 +1557,9 @@ function commands() {
   ];
   for (const [label, key, action, icon] of [
     ...($("reviewHead").hidden ? [] : reviewActions),
+    ...(project
+      ? [["Back to projects", "", () => location.assign("/"), "folder-open"]]
+      : []),
     ["Quick open", "Ctrl P", $("quick")],
     ["Toggle sidebar", "Ctrl B", $("filesBtn")],
     [
@@ -1747,10 +1781,10 @@ async function openFile(path, line = 1, push = false, restore = null) {
   const pending =
     image || (cached && !cached.partial)
       ? null
-      : fetch("/api/file?path=" + encodeURIComponent(path), {
+      : localAPI("/api/file?path=" + encodeURIComponent(path), {
           signal: controller.signal,
         });
-  if (push) history.pushState(null, "", "?path=" + encodeURIComponent(path));
+  if (push) history.pushState(null, "", fileURL(path));
   file = path;
   revision = "";
   loaded = false;
@@ -1881,13 +1915,13 @@ function locationFile() {
 }
 window.onpopstate = locationFile;
 async function readPatch() {
-  const response = await fetch("/api/pull");
+  const response = await localAPI("/api/pull");
   if (!response.ok) throw Error("Review unavailable");
   return response.text();
 }
 async function readReviewTitle() {
   try {
-    const response = await fetch("/api/review-title");
+    const response = await localAPI("/api/review-title");
     if (response.ok) return await response.text();
   } catch {
     // A missing title must not prevent reviewing the patch.
@@ -1907,7 +1941,7 @@ async function openDefaultFile() {
 async function index() {
   const finish = busy();
   try {
-    const response = await fetch("/api/files");
+    const response = await localAPI("/api/files");
     if (!response.ok) throw Error();
     const incoming = response.headers.get("X-Workspace");
     if (workspace && workspace !== incoming) {
@@ -1965,18 +1999,31 @@ async function index() {
       ]),
     ].slice(0, 6);
     positions = new Map([...(session.positions || []), ...positions]);
+    if (
+      firstVisit &&
+      project &&
+      launchParams.has("review") &&
+      mode === "browse"
+    ) {
+      try {
+        await load("review");
+        if (
+          !file &&
+          mode === "browse" &&
+          (await openReviewURL(launchParams.get("review")))
+        )
+          return;
+      } catch (error) {
+        notify(error.message);
+      }
+    }
     if (firstVisit && pullURL && mode === "browse") {
       styles("diff");
-      const title = readReviewTitle();
       try {
-        const [, , text] = await Promise.all([
-          load("review"),
-          load("diff"),
-          readPatch(),
-        ]);
+        await Promise.all([load("review"), load("diff")]);
         if (!file && mode === "browse") {
           await side("gitBtn", true);
-          await openPatch(pullURL, () => text, title);
+          await openInitialReview();
           if (!$("reviewHead").hidden) return;
         }
       } catch {
@@ -1994,7 +2041,12 @@ async function index() {
     if (mode === "workspaceSearch" || mode === "notesBtn") side(mode);
   } catch {
     $("tree").textContent = "File list unavailable";
-    if (!file) message("Unable to open workspace");
+    if (!file)
+      message(
+        project
+          ? "Project unavailable. Choose another folder from Projects."
+          : "Unable to open workspace",
+      );
   } finally {
     finish();
   }
@@ -2021,7 +2073,7 @@ async function checkFile() {
   const active = request;
   checking = true;
   try {
-    const response = await fetch("/api/stamp?path=" + encode(file));
+    const response = await localAPI("/api/stamp?path=" + encode(file));
     const stamp = await response.text();
     if (active !== request || $("editor").open) return;
     if (!response.ok) {

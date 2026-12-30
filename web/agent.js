@@ -124,7 +124,7 @@ async function sendFix(task, source) {
     };
     const signal = AbortSignal.timeout(90000);
     const post = (data) =>
-      fetch("/api/suggest", {
+      localAPI("/api/suggest", {
         method: "POST",
         headers,
         signal,

@@ -1691,3 +1691,13 @@ main:has(#viewer[hidden]) #tools button:not(#previewBtn) {
     max-height: 38px;
   }
 }
+header strong a {
+  display: inline-flex;
+  gap: inherit;
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+}
+header strong a:hover {
+  color: var(--accent);
+}

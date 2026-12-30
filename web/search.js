@@ -2,7 +2,16 @@
 // expression must be interruptible without blocking navigation or scrolling.
 window.workspaceSearch = function (container, paths, openFile) {
   async function scan({
-    data: { files, base, query, include, exclude, regex, sensitive },
+    data: {
+      files,
+      base,
+      projectHeaders,
+      query,
+      include,
+      exclude,
+      regex,
+      sensitive,
+    },
   }) {
     function escape(value) {
       return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -74,6 +83,7 @@ window.workspaceSearch = function (container, paths, openFile) {
         try {
           const response = await fetch(
             base + "/api/search-file?path=" + encodeURIComponent(path),
+            { headers: projectHeaders },
           );
           const size = Number(
             response.headers.get("Content-Length") ?? Infinity,
@@ -129,7 +139,7 @@ window.workspaceSearch = function (container, paths, openFile) {
         while (batch.length && !stopped) {
           const response = await fetch(base + "/api/search", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { ...projectHeaders, "Content-Type": "application/json" },
             body: JSON.stringify({
               paths: batch,
               query,
@@ -228,6 +238,7 @@ window.workspaceSearch = function (container, paths, openFile) {
     worker.postMessage({
       files: paths,
       base: location.origin,
+      projectHeaders: projectHeader,
       query: query.value,
       include: include.value,
       exclude: exclude.value,

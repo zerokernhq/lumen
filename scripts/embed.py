@@ -12,8 +12,12 @@ page = page.replace("</body>", icons + "</body>")
 script = page.split("<script>", 1)[1].split("</script>", 1)[0]
 digest = b64encode(sha256(script.encode()).digest()).decode()
 assets = {"page": page, "script_hash": digest}
-for name in ("views.js", "views.css", "search.js", "diff.js", "diff.css", "actions.js", "review.js"):
+for name in ("projects.js", "projects.html", "logo.svg", "views.js", "views.css", "search.js", "diff.js", "diff.css", "actions.js", "review.js"):
     assets[name.replace(".", "_")] = (web / name).read_text(encoding="utf-8")
+picker = assets["projects_html"].replace("/* projects.css */", (web / "projects.css").read_text(encoding="utf-8"))
+picker_icons = ("folder", "git-pull-request", "magnifying-glass", "caret-right", "arrow-left", "push-pin", "x")
+sprite = "\n".join(line for line in icons.splitlines() if not line.startswith("<symbol") or any(f'id="lu-{name}"' in line for name in picker_icons))
+assets["projects_html"] = picker.replace("</body>", sprite + "</body>")
 assets["actions_js"] += "\n" + (web / "agent.js").read_text(encoding="utf-8")
 with Path("src/page.blood").open("w", encoding="utf-8", newline="\n") as out:
     print("namespace lumen", file=out)

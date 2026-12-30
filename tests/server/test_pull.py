@@ -128,3 +128,40 @@ if is_metadata:
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(reason, result.stderr)
                 self.assertNotIn(b"private", result.stdout + result.stderr)
+
+    def test_public_forge_urls_only_resolve_in_the_browser(self):
+        from urllib.parse import quote
+        targets = [
+            ("https://codeberg.org/demo-org/public/pulls/42",
+             "https://codeberg.org/api/v1/repos/demo-org/public/pulls/42.diff"),
+            ("https://bitbucket.org/demo-org/public/pull-requests/42",
+             "https://api.bitbucket.org/2.0/repositories/demo-org/public/pullrequests/42/diff"),
+        ]
+        self.fake_cli("sys.exit(1)")
+        for url, endpoint in targets:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                self.port = sock.getsockname()[1]
+            with self.subTest(url=url), subprocess.Popen(
+                self.command(url), env=self.env, stdout=subprocess.PIPE
+            ) as server:
+                try:
+                    self.assertTrue(server.stdout.readline().startswith(b"http://127.0.0.1:"))
+                    with closing(HTTPConnection("127.0.0.1", self.port, timeout=5)) as conn:
+                        conn.request("GET", "/api/files")
+                        self.assertEqual(conn.getresponse().getheader("X-Pull"), url)
+                    for link in (url, url.replace(".org/", ".org@bad.invalid/"),
+                                 url + "/extra", url.replace("public", ".."),
+                                 url.replace("public", "%2f"), url.replace("/42", "/0"),
+                                 url.replace("/42", "/042"), url.replace("/42", "/-1")):
+                        with closing(HTTPConnection("127.0.0.1", self.port, timeout=5)) as conn:
+                            conn.request("GET", "/api/review-url?url=" + quote(link, safe=""))
+                            response = conn.getresponse()
+                            if link == url:
+                                self.assertEqual(response.status, 200)
+                                self.assertEqual(response.read().decode(), endpoint)
+                            else:
+                                self.assertEqual(response.status, 400)
+                finally:
+                    server.terminate()
+        self.assertFalse(self.calls.exists())
