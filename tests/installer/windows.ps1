@@ -30,14 +30,14 @@ try {
     }
 
     $archive = Join-Path $root 'download.zip'
-    gh release download v0.1.0 -R zerokernhq/lumen -p lumen-windows-x86_64.zip -O $archive
+    gh release download v0.1.1 -R zerokernhq/lumen -p lumen-windows-x86_64.zip -O $archive
     if ($LASTEXITCODE -ne 0) { throw 'Could not fetch offline archive' }
     # Exercise the public download without a GitHub CLI or repository visibility change.
     & {
         function gh { throw 'Public installation used the GitHub CLI' }
         function Invoke-WebRequest {
             param([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing)
-            if (!$UseBasicParsing -or $Uri -cne 'https://github.com/zerokernhq/lumen/releases/download/v0.1.0/lumen-windows-x86_64.zip') {
+            if (!$UseBasicParsing -or $Uri -cne 'https://github.com/zerokernhq/lumen/releases/download/v0.1.1/lumen-windows-x86_64.zip') {
                 throw "Unexpected public download request for $Uri"
             }
             Copy-Item -LiteralPath $archive -Destination $OutFile
@@ -45,10 +45,18 @@ try {
         Get-Content -LiteralPath $installer -Raw | Invoke-Expression
     }
     if ((Get-Command lumen).Source -ne "$bin\lumen.exe") { throw 'Lumen missing from current Path' }
-    if ((lumen --version) -ne 'lumen 0.1.0') { throw 'Unexpected version' }
+    if ((lumen --version) -ne 'lumen 0.1.1') { throw 'Unexpected version' }
     $current = $env:Path
     Get-Content -LiteralPath $installer -Raw | Invoke-Expression
     & $installer -Archive $archive
+
+    # Simulate an existing install from the previous signed release.
+    gh release download v0.1.0 -R zerokernhq/lumen -p lumen-windows-x86_64.zip -O "$root\previous.zip"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not fetch previous release' }
+    Expand-Archive -LiteralPath "$root\previous.zip" -DestinationPath "$root\previous"
+    Copy-Item -LiteralPath "$root\previous\lumen.exe" -Destination "$bin\lumen.exe" -Force
+    & $installer -Archive $archive
+    if ((lumen --version) -ne 'lumen 0.1.1') { throw 'Upgrade failed' }
     $persistent = $user.GetValue('Path', $null, $raw)
     if ($env:Path -ne $current -or $persistent -ne "$existing;$bin" -or $user.GetValueKind('Path') -ne 'ExpandString') {
         throw 'Reinstall duplicated or rewrote existing Path entries'

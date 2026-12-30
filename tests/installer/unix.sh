@@ -20,7 +20,7 @@ test "$(cat "$profile")" = '# existing settings'
 
 # The public installer must be able to run without GitHub CLI. Serve a real
 # release ZIP at the expected public URL, even while the repository is private.
-version=v0.1.0
+version=v0.1.1
 asset="lumen-$platform.zip"
 if [ "$#" -eq 1 ]; then
     archive=$1
@@ -65,10 +65,10 @@ grep -q '^# existing settings$' "$profile"
 mkdir "$root/another project"
 (
     cd "$root/another project"
-    "$SHELL" -ic 'test "$(command -v lumen)" = "$HOME/.local/bin/lumen" && test "$(lumen --version)" = "lumen 0.1.0"'
+    "$SHELL" -ic 'test "$(command -v lumen)" = "$HOME/.local/bin/lumen" && test "$(lumen --version)" = "lumen 0.1.1"'
 )
 if install_public "$root/bad.zip"; then exit 1; fi
-test "$("$HOME/.local/bin/lumen" --version)" = "lumen 0.1.0"
+test "$("$HOME/.local/bin/lumen" --version)" = "lumen 0.1.1"
 cmp "$profile" "$root/first"
 
 # Preserve unrelated binaries, even with a valid archive available.
