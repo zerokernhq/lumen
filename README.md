@@ -42,12 +42,12 @@ Time from browser navigation to the first visible line, excluding server startup
 | OpenVSCode Server 1.109.5 |                                                             2,812 ms |      4,811 ms |
 | code-server 4.151.0       |                                                             3,840 ms |      5,211 ms |
 
-The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmark.cjs) disables Git, agents and LSP for px0.
+The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
 
 <details>
 <summary>File tree with 5,000 files</summary>
 
-Median time to the first visible response in Chrome. Five trials after one warmup with [the interaction benchmark](interaction-benchmark.cjs). Phone results use a 390 × 844 touch viewport.
+Median time to the first visible response in Chrome. Five trials after one warmup with [the interaction benchmark](benchmarks/interaction-benchmark.cjs). Phone results use a 390 × 844 touch viewport.
 
 | View                    | Expand | Collapse | Filter |
 | ----------------------- | -----: | -------: | -----: |

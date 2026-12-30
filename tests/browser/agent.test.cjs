@@ -1,14 +1,14 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { chromium } = require(process.env.PW || "playwright");
-const { withServer } = require("./benchmark.cjs");
+const { withServer } = require("../../benchmarks/benchmark.cjs");
 const fs = require("node:fs"),
   os = require("node:os"),
   path = require("node:path");
 const vm = require("node:vm");
 test("suggestions replace only complete lines covering the target", () => {
   const plan = vm.runInNewContext(
-    fs.readFileSync("src/agent.js", "utf8") + "\nreplaceLines",
+    fs.readFileSync("web/agent.js", "utf8") + "\nreplaceLines",
   );
   const replace = (...args) => plan(...args).text;
   const change = (before, after) => ({ before, after, summary: "fix" });

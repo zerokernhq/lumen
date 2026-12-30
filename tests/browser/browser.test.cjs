@@ -2,7 +2,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { chromium } = require(process.env.PW || "playwright");
-const { withServer } = require("./benchmark.cjs");
+const { withServer } = require("../../benchmarks/benchmark.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");

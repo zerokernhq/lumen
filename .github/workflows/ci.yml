@@ -59,12 +59,12 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
-          python embed.py
+          python scripts/embed.py
           blood build --release -o lumen.exe
           blood check
           blood lint
           blood test
-          python -B -m unittest
+          python -B -m unittest discover -s tests/server
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: runner.os == 'Linux'
         with:

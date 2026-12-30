@@ -2,20 +2,20 @@ from pathlib import Path
 from base64 import b64encode
 from hashlib import sha256
 
-src = Path("src")
-page = (src / "index.html").read_text(encoding="utf-8")
+web = Path("web")
+page = (web / "index.html").read_text(encoding="utf-8")
 for name in ("reader.css", "reader.js"):
-    page = page.replace(f"/* {name} */", (src / name).read_text(encoding="utf-8"))
-icons = (src / "icons.svg").read_text(encoding="utf-8")
+    page = page.replace(f"/* {name} */", (web / name).read_text(encoding="utf-8"))
+icons = (web / "icons.svg").read_text(encoding="utf-8")
 icons = icons.replace('<symbol id="', '<symbol id="lu-').replace('<svg ', '<svg aria-hidden="true" style="display:none" ', 1)
 page = page.replace("</body>", icons + "</body>")
 script = page.split("<script>", 1)[1].split("</script>", 1)[0]
 digest = b64encode(sha256(script.encode()).digest()).decode()
 assets = {"page": page, "script_hash": digest}
 for name in ("views.js", "views.css", "search.js", "diff.js", "diff.css", "actions.js", "review.js"):
-    assets[name.replace(".", "_")] = (src / name).read_text(encoding="utf-8")
-assets["actions_js"] += "\n" + (src / "agent.js").read_text(encoding="utf-8")
-with (src / "page.blood").open("w", encoding="utf-8", newline="\n") as out:
+    assets[name.replace(".", "_")] = (web / name).read_text(encoding="utf-8")
+assets["actions_js"] += "\n" + (web / "agent.js").read_text(encoding="utf-8")
+with Path("src/page.blood").open("w", encoding="utf-8", newline="\n") as out:
     print("namespace lumen", file=out)
     for key, value in assets.items():
         if '"####' in value:

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { chromium } = require(process.env.PW || "playwright");
-const { withServer } = require("./benchmark.cjs");
+const { withServer } = require("../../benchmarks/benchmark.cjs");
 
 test("workspace controls", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "lumen-controls-"));

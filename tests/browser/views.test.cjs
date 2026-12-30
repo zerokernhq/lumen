@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const script = path.join(__dirname, "src/views.js");
+const script = path.join(__dirname, "../../web/views.js");
 global.window = {};
 require(script);
 const { kind, headings, foldRanges } = window.Views;
@@ -100,7 +100,9 @@ test(
     page.on("request", (req) => requests.push(req.url()));
     await page.setContent("<div id='preview'></div>");
     await page.addScriptTag({ path: script });
-    await page.addStyleTag({ path: path.join(__dirname, "src/views.css") });
+    await page.addStyleTag({
+      path: path.join(__dirname, "../../web/views.css"),
+    });
     const render = (file, text) =>
       page.evaluate(
         ({ file, text }) => {
@@ -167,7 +169,9 @@ test(
     });
     await page.goto("http://reader.local/");
     await page.addScriptTag({ path: script });
-    await page.addStyleTag({ path: path.join(__dirname, "src/views.css") });
+    await page.addStyleTag({
+      path: path.join(__dirname, "../../web/views.css"),
+    });
     await render("icons/mark & label.gif");
     await page.locator("img").evaluate((img) => img.decode());
     assert.equal(

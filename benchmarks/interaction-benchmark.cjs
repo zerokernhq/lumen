@@ -1,4 +1,4 @@
-// PW=/path/to/playwright node interaction-benchmark.cjs [previous-binary]
+// PW=/path/to/playwright node benchmarks/interaction-benchmark.cjs [previous-binary]
 const { chromium } = require(process.env.PW || "playwright");
 const { withServer } = require("./benchmark.cjs");
 const fs = require("node:fs");

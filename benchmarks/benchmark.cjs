@@ -1,4 +1,4 @@
-// PW=/path/to/playwright node benchmark.cjs [older-lumen] [folder-with-main.go]
+// PW=/path/to/playwright node benchmarks/benchmark.cjs [older-lumen] [folder-with-main.go]
 const { chromium } = require(process.env.PW || "playwright");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
@@ -182,7 +182,7 @@ async function main() {
   const n = Number(process.env.RUNS || 15);
   if (!Number.isInteger(n) || n < 1)
     throw Error(
-      "usage: RUNS=15 node benchmark.cjs [older-lumen] [folder-with-main.go]",
+      "usage: RUNS=15 node benchmarks/benchmark.cjs [older-lumen] [folder-with-main.go]",
     );
   const builds = { lumen: "./lumen" };
   if (previous && previous !== "-") builds.previous = previous;

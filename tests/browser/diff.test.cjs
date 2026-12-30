@@ -16,8 +16,10 @@ test(
       "<div id='preview' style='overflow:auto;height:390px;width:680px'></div>",
     );
     for (const file of ["reader.css", "diff.css"])
-      await page.addStyleTag({ path: path.join(__dirname, "src", file) });
-    await page.addScriptTag({ path: path.join(__dirname, "src/diff.js") });
+      await page.addStyleTag({ path: path.join(__dirname, "../../web", file) });
+    await page.addScriptTag({
+      path: path.join(__dirname, "../../web/diff.js"),
+    });
     const render = (text) =>
       page.evaluate((patch) => {
         renderDiff(

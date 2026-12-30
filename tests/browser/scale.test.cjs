@@ -12,8 +12,8 @@ test("large unified changes keep the last line and cross-page notes reachable", 
     '<div id="fixDiff" style="width:320px; height:480px; overflow:auto"></div>',
   );
   for (const file of ["reader.css", "diff.css"])
-    await page.addStyleTag({ path: path.join(__dirname, "src", file) });
-  await page.addScriptTag({ path: path.join(__dirname, "src/diff.js") });
+    await page.addStyleTag({ path: path.join(__dirname, "../../web", file) });
+  await page.addScriptTag({ path: path.join(__dirname, "../../web/diff.js") });
   const btn = (name) => page.getByRole("button", { name, exact: true });
   await page.evaluate(() => {
     const note = (n, context) => (window.note = [n, context]);

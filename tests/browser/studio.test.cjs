@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { chromium } = require(process.env.PW || "playwright");
-const { withServer } = require("./benchmark.cjs");
+const { withServer } = require("../../benchmarks/benchmark.cjs");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs"),
   path = require("node:path"),
