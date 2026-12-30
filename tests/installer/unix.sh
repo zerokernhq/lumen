@@ -21,11 +21,15 @@ test "$(cat "$profile")" = '# existing settings'
 # Serve a real release ZIP at the expected URL without relying on GitHub CLI.
 version=v0.1.2
 asset="lumen-$platform.zip"
+url="https://github.com/zerokernhq/lumen/releases/download/$version/$asset"
 if [ "$#" -eq 1 ]; then
     archive=$1
 else
     archive="$root/$asset"
-    gh release download "$version" -R zerokernhq/lumen -p "$asset" -O "$archive"
+    curl -q --proto '=https' --proto-redir '=https' -fsSL \
+        "$url" -o "$archive" "$url.sig" -o "$archive.sig"
+    ssh-keygen -Y verify -f keys/allowed_signers -I lumen -n lumen-release \
+        -s "$archive.sig" < "$archive"
 fi
 mkdir "$root/commands"
 cat > "$root/commands/curl" <<'STUB'
@@ -45,8 +49,7 @@ STUB
 printf '%s\n' '#!/bin/sh' 'exit 42' > "$root/commands/gh"
 chmod +x "$root/commands/"*
 install_public() {
-    PATH="$root/commands:$PATH" FIXTURE="$1" \
-        EXPECTED_URL="https://github.com/zerokernhq/lumen/releases/download/$version/$asset" \
+    PATH="$root/commands:$PATH" FIXTURE="$1" EXPECTED_URL="$url" \
         sh < scripts/install.sh
 }
 install_public "$archive"
@@ -54,10 +57,9 @@ for notice in LICENSE licenses/*.txt licenses/Blood/*; do
     cmp "$notice" "$HOME/.local/share/lumen/releases/$version/$notice"
 done
 cp "$profile" "$root/first"
-if [ "$#" -eq 1 ]; then
-    sh scripts/install.sh "$archive"
-else
-    # Exercise the live release URL and the authenticated fallback.
+sh scripts/install.sh "$archive"
+if [ "$#" -eq 0 ]; then
+    # Exercise the live release URL without credentials.
     sh < scripts/install.sh
 fi
 cmp "$profile" "$root/first"

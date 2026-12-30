@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Use an isolated GitHub-hosted runner for this test.' }
 $installer = (Resolve-Path "$PSScriptRoot\..\..\scripts\install.ps1").Path
 $root = Join-Path $env:TEMP "Lumen test $([guid]::NewGuid())"
@@ -30,14 +31,14 @@ try {
     }
 
     $archive = Join-Path $root 'download.zip'
-    gh release download v0.1.2 -R zerokernhq/lumen -p lumen-windows-x86_64.zip -O $archive
-    if ($LASTEXITCODE -ne 0) { throw 'Could not fetch offline archive' }
+    $downloads = 'https://github.com/zerokernhq/lumen/releases/download'
+    Invoke-WebRequest -UseBasicParsing -Uri "$downloads/v0.1.2/lumen-windows-x86_64.zip" -OutFile $archive
     # Exercise the public download without GitHub CLI.
     & {
         function gh { throw 'Public installation used the GitHub CLI' }
         function Invoke-WebRequest {
             param([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing)
-            if (!$UseBasicParsing -or $Uri -cne 'https://github.com/zerokernhq/lumen/releases/download/v0.1.2/lumen-windows-x86_64.zip') {
+            if (!$UseBasicParsing -or $Uri -cne "$downloads/v0.1.2/lumen-windows-x86_64.zip") {
                 throw "Unexpected public download request for $Uri"
             }
             Copy-Item -LiteralPath $archive -Destination $OutFile
@@ -51,8 +52,10 @@ try {
     & $installer -Archive $archive
 
     # Simulate an existing install from the previous signed release.
-    gh release download v0.1.1 -R zerokernhq/lumen -p lumen-windows-x86_64.zip -O "$root\previous.zip"
-    if ($LASTEXITCODE -ne 0) { throw 'Could not fetch previous release' }
+    Invoke-WebRequest -UseBasicParsing -Uri "$downloads/v0.1.1/lumen-windows-x86_64.zip" -OutFile "$root\previous.zip"
+    if ((Get-FileHash -LiteralPath "$root\previous.zip" -Algorithm SHA256).Hash -ne 'df552ba30e4a1c47f8096b1cd87e652e2a6b2b64aacf318006e9a2ad4848ca66') {
+        throw 'Previous Windows release checksum mismatch'
+    }
     Expand-Archive -LiteralPath "$root\previous.zip" -DestinationPath "$root\previous"
     Move-Item -LiteralPath $bin -Destination "$root\current"
     Move-Item -LiteralPath "$root\previous" -Destination $bin
