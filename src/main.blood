@@ -231,7 +231,8 @@ priv layer Reader(root: Root, host: str, access: str, workspace: str, git: bool,
                     http.Response.ok(projects_html().replace("LUMEN_ROOT_ID", workspace)).with_content_type("text/html; charset=utf-8")
                 } else {
                     let data = if workbench || review_only || !access.is_empty() { "null" } else { initial(root, req) ?? "null" }
-                    http.Response.ok(page().replace("LUMEN_INITIAL", data)).with_content_type("text/html; charset=utf-8")
+                    let html = if access.is_empty() { page() } else { page().replace("<body ", "<body data-shared ") }
+                    http.Response.ok(html.replace("LUMEN_INITIAL", data)).with_content_type("text/html; charset=utf-8")
                 }
             }
             _ => if scope.is_empty() {

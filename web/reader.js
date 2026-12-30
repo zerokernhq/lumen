@@ -7,16 +7,18 @@ const projectHeader =
   project && project !== "."
     ? { "X-Lumen-Project": "path=" + encodeURIComponent(project) }
     : {};
-const sharedKey = new URLSearchParams(location.hash.slice(1)).get("access");
-try {
-  if (sharedKey) sessionStorage.setItem("lumen:access", sharedKey);
-  const key = sharedKey || sessionStorage.getItem("lumen:access");
-  if (key) projectHeader["X-Lumen-Access"] = key;
-} catch {
-  if (sharedKey) projectHeader["X-Lumen-Access"] = sharedKey;
+if (document.body.hasAttribute("data-shared")) {
+  const sharedKey = new URLSearchParams(location.hash.slice(1)).get("access");
+  try {
+    if (sharedKey) sessionStorage.setItem("lumen:access", sharedKey);
+    const key = sharedKey || sessionStorage.getItem("lumen:access");
+    if (key) projectHeader["X-Lumen-Access"] = key;
+  } catch {
+    if (sharedKey) projectHeader["X-Lumen-Access"] = sharedKey;
+  }
+  if (sharedKey)
+    history.replaceState(null, "", location.pathname + location.search);
 }
-if (sharedKey)
-  history.replaceState(null, "", location.pathname + location.search);
 function localAPI(url, options = {}) {
   return fetch(
     url,
@@ -87,7 +89,7 @@ function fitKeyboard() {
 if (visualArea) {
   visualArea.addEventListener("resize", fitKeyboard);
   visualArea.addEventListener("scroll", fitKeyboard);
-  fitKeyboard();
+  requestAnimationFrame(fitKeyboard);
 }
 let activeLoads = 0;
 function busy() {
@@ -747,6 +749,7 @@ function render(force = false) {
   rows.dataset.end = end;
   const before = document.createDocumentFragment();
   const fragment = document.createDocumentFragment();
+  const markSymbol = scripts.has("lsp") ? window.lspMark : null;
   for (let slot = first; slot < end; slot++) {
     const i = visible ? visible[slot] : slot;
     if (overlap && slot >= previousFirst && slot < previousEnd) continue;
@@ -774,7 +777,7 @@ function render(force = false) {
       };
       number.title = note.text;
     }
-    window.lspMark?.(i, number);
+    markSymbol?.(i, number);
     row.append(number, code);
     if (folded.has(i)) {
       const b = button("… " + (folded.get(i) - i) + " lines", () => {
