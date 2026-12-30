@@ -15,7 +15,7 @@ page = page.replace("</body>", icons + "</body>")
 script = page.split("<script>", 1)[1].split("</script>", 1)[0]
 digest = b64encode(sha256(script.encode()).digest()).decode()
 assets = {"page": page, "script_hash": digest}
-for name in ("projects.js", "projects.html", "logo.svg", "views.js", "views.css", "search.js", "diff.js", "diff.css", "actions.js", "review.js"):
+for name in ("lsp.js", "projects.js", "projects.html", "logo.svg", "views.js", "views.css", "search.js", "diff.js", "diff.css", "actions.js", "review.js"):
     assets[name.replace(".", "_")] = (web / name).read_text(encoding="utf-8")
 assets["projects_js"] = assets["projects_js"].replace("/* themes.js */", themes)
 picker = assets["projects_html"].replace("/* projects.css */", (web / "projects.css").read_text(encoding="utf-8"))

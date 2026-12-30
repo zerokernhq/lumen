@@ -1,0 +1,162 @@
+namespace lumen
+
+pub struct SymbolState { token: str, path: str, revision: str, status: u16, body: str }
+
+pub fn idle_symbols() -> SymbolState {
+    SymbolState { token: "", path: "", revision: "", status: 0, body: "" }
+}
+
+@derive(std.Json)
+priv struct SymbolQuery { path: str, revision: str, line: u64, character: u64, op: str }
+
+@derive(std.Json)
+priv struct SymbolTicket { token: str }
+
+pub struct SymbolJob { root: str, query: SymbolQuery, text: str, language: str, command: std.sys.Command }
+
+priv fn server_for(path: str) -> (str, str) {
+    let ext = (std.path.extension(path) ?? "").ascii_lower_str()
+    match ext {
+        "c" => ("clangd", "c")
+        "cpp" | "cc" | "cxx" | "h" | "hpp" => ("clangd", "cpp")
+        "go" => ("gopls", "go")
+        "rs" => ("rust-analyzer", "rust")
+        "js" | "mjs" | "cjs" => ("typescript-language-server", "javascript")
+        "ts" | "mts" | "cts" => ("typescript-language-server", "typescript")
+        "tsx" => ("typescript-language-server", "typescriptreact")
+        "jsx" => ("typescript-language-server", "javascriptreact")
+        "py" => ("pyright-langserver", "python")
+        "zig" => ("zls", "zig")
+        "lua" => ("lua-language-server", "lua")
+        "rb" => ("solargraph", "ruby")
+        "cs" => ("omnisharp", "csharp")
+        "java" => ("jdtls", "java")
+        "tex" => ("texlab", "latex")
+        _ => ("", ext)
+    }
+}
+
+pub fn lsp_response(root: Root, req: http.Request, jobs: std.sync.Channel<SymbolJob>, state: std.sync.Shared<std.sync.Mutex<SymbolState>>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Env } fails { std.sys.IoError } {
+    if !root_matches(root) { return http.Response.status(403) }
+    if (req.header("Content-Type") ?? "") != "application/json" { return http.Response.status(415) }
+    if req.body_bytes().len() > 8192 { return http.Response.status(413) }
+    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    if (try std.json.decode<SymbolTicket>(raw)) is .Ok(ticket) {
+        let result = std.sync.Shared.with_mutex<SymbolState, SymbolState>(state, |mut value: SymbolState| -> SymbolState {
+            if value.token != ticket.token || ticket.token.is_empty() { return idle_symbols() }
+            let reply = value.clone()
+            if value.status != 202 { value = idle_symbols() }
+            reply
+        })
+        if result.token.is_empty() { return http.Response.status(404) }
+        if result.status == 202 { return http.Response.json(202, ticket) }
+        if result.status != 200 { return http.Response.text(result.status, result.body) }
+        let current = open_file(root, result.path)?
+        defer std.sys.Fs.close(move current) ?? ()
+        if file_version(current, std.sys.Fs.stat_fd(current)?)? != result.revision { return http.Response.status(409) }
+        return http.Response.ok(result.body).with_content_type("application/json")
+    }
+    let .Ok(query) = try std.json.decode<SymbolQuery>(raw) else { return http.Response.status(400) }
+    if !allowed(query.path) || query.line > 2_097_152 || query.character > 2_097_152 { return http.Response.status(400) }
+    match query.op {
+        "definition" | "references" | "hover" | "diagnostics" | "incomingCalls" | "outgoingCalls" => ()
+        _ => return http.Response.status(400)
+    }
+    if std.sync.Shared.with_mutex<SymbolState, bool>(state, |mut current: SymbolState| -> bool { current.status == 202 }) {
+        return http.Response.text(429, "Language server is busy")
+    }
+    let fd = open_file(root, query.path)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    let info = std.sys.Fs.stat_fd(fd)?
+    if info.kind != .File { return http.Response.status(404) }
+    if info.len > 2_097_152 { return http.Response.text(413, "Language tools support files up to 2 MiB") }
+    if !matches_metadata(info, query.revision) { return http.Response.status(409) }
+    let data = std.sys.Fs.read_regular_bounded_fd(fd, 2_097_152)?
+    if !edit_text(data.view_of()) { return http.Response.status(415) }
+    if version(std.sys.Fs.stat_fd(fd)?, data.view_of()) != query.revision { return http.Response.status(409) }
+    let (name, language) = server_for(query.path)
+    let program = std.sys.Env.var("LUMEN_LSP") ?? if name.is_empty() { "" } else { std.sys.which(name, .BinaryOnly) ?? "" }
+    if !std.path.is_abs_in(std.path.host_flavor(), program) ||
+        (std.os.target() is .Windows && !program.ascii_lower_str().ends_with(".exe")) {
+        return http.Response.text(422, "No language server found. Set LUMEN_LSP to its absolute executable path.")
+    }
+    let text = std.text.from_utf8_slice(data.view_of()) ?? ""
+    let directory = std.sys.Fs.resolve(root.path)?
+    if !root_matches(Root { path: directory.clone(), id: root.id }) { return http.Response.status(409) }
+    let .Ok(id) = try std.Uuid.v4() else { return http.Response.status(500) }
+    let token = id.text()
+    std.sync.Shared.with_mutex<SymbolState, ()>(state, |mut current: SymbolState| {
+        current = SymbolState { token: token.clone(), path: query.path.clone(), revision: query.revision.clone(), status: 202, body: "" }
+    })
+    let command = language_command(program, directory)
+    let job = SymbolJob { root: directory, query: move query, text: move text, language, command }
+    if jobs.try_send(move job).is_err() {
+        std.sync.Shared.with_mutex<SymbolState, ()>(state, |mut current: SymbolState| { current = idle_symbols() })
+        return http.Response.status(503)
+    }
+    http.Response.json(202, SymbolTicket { token })
+}
+
+priv fn language_command(program: str, directory: str) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command(program)
+    cmd.cwd = directory.clone()
+    let binary = program.ascii_lower_str().replace("\\", "/").replace(".exe", "")
+    if binary.ends_with("/typescript-language-server") || binary.ends_with("/pyright-langserver") { cmd.args = ["--stdio"] }
+    if binary.ends_with("/solargraph") { cmd.args = ["stdio"] }
+    if binary.ends_with("/omnisharp") { cmd.args = ["--languageserver"] }
+    let env: Vec<str> = []
+    for key in ["HOME", "PATH", "USERPROFILE", "SystemRoot", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "LANG", "GOPATH", "GOROOT", "JAVA_HOME", "RUSTUP_HOME", "CARGO_HOME"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+    cmd.env = .Some(move env)
+    cmd.timeout_ns = 90_000_000_000
+    cmd
+}
+
+priv fn lsp_result(state: std.sync.Shared<std.sync.Mutex<SymbolState>>, status: u16, body: str) {
+    std.sync.Shared.with_mutex<SymbolState, ()>(state, |mut current: SymbolState| {
+        current.status = status
+        current.body = body.clone()
+    })
+}
+
+// Keep one process warm for repeat navigation. Drop the session on idle,
+// a workspace switch, a revision change or a transport error.
+pub fn lsp_loop(jobs: std.sync.Channel<SymbolJob>, state: std.sync.Shared<std.sync.Mutex<SymbolState>>) needs { std.sys.Process, std.sys.Clock } {
+    let queued: Option<SymbolJob> = .None
+    loop {
+        let job = match move queued {
+            .Some(item) => move item,
+            .None => {
+                let .Ok(item) = try jobs.recv() else { break }
+                move item
+            },
+        }
+        queued = .None
+        let options = std.sys.SpawnOptions.piped()
+        options.stderr = .Null
+        options.own_group = true
+        let .Ok(child) = try std.sys.spawn_io(job.command, options) else {
+            lsp_result(state, 502, "Could not start the language server")
+            continue
+        }
+        defer child.abort()
+        let start = std.sys.Clock.now()
+        let session = Session {}
+        let query = job.query.clone()
+        loop {
+            let .Ok(answer) = try lsp_query(mut child, mut session, job, query) else {
+                lsp_result(state, 502, "Language server did not respond correctly")
+                break
+            }
+            lsp_result(state, 200, answer)
+            let .Ok(next) = jobs.recv_timeout(15_000_000_000) else { break }
+            if next.root != job.root || next.query.path != job.query.path || next.query.revision != job.query.revision ||
+                std.sys.Clock.now() - start > 60_000_000_000 {
+                queued = .Some(move next)
+                break
+            }
+            query = next.query.clone()
+        }
+    }
+}

@@ -774,6 +774,7 @@ function render(force = false) {
       };
       number.title = note.text;
     }
+    window.lspMark?.(i, number);
     row.append(number, code);
     if (folded.has(i)) {
       const b = button("… " + (folded.get(i) - i) + " lines", () => {
@@ -1482,6 +1483,7 @@ function commands() {
     $("menuBtn").getBoundingClientRect().left + "px",
   );
   const sourceActions = [
+    ...(window.lspActions || []),
     ...(editable
       ? [
           ["Edit source", "Ctrl E", $("editBtn")],
@@ -1966,6 +1968,8 @@ async function index() {
     }
     const firstVisit = !workspace && !file;
     workspace = incoming;
+    if (response.headers.get("X-LSP") === "true")
+      load("lsp").catch(() => notify("Language tools unavailable"));
     publicReview = response.headers.get("X-Public-Review") === "true";
     pullURL = response.headers.get("X-Pull") || "";
     $("pullBtn").hidden = !pullURL;

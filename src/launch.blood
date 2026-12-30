@@ -4,6 +4,7 @@ pub struct Launch {
     target: str = "",
     port: u16 = 7878,
     git: bool = false,
+    lsp: bool = false,
     edit: bool = false,
     pull: str = "",
     share: str = "",
@@ -25,6 +26,7 @@ pub fn launch_options() -> Option<Launch> needs { std.sys.Env, std.sys.Stdio } {
         let .Some(arg) = std.sys.Env.arg(i) else { break }
         i += 1
         if arg == "--git" && !options.git { options.git = true }
+        else if arg == "--lsp" && !options.lsp { options.lsp = true }
         else if arg == "--edit" && !options.edit { options.edit = true }
         else if arg == "--workbench" && !options.workbench { options.workbench = true }
         else if (arg == "--no-open" || arg == "-no-open" || arg == "--open") && auto_open {
@@ -69,9 +71,9 @@ pub fn launch_options() -> Option<Launch> needs { std.sys.Env, std.sys.Stdio } {
     }
     if !options.pull.is_empty() {
         if options.checkout && options.target.is_empty() { options.target = "." }
-        if options.workbench || (options.target.is_empty() && (options.git || options.edit)) { return .None }
+        if options.workbench || (options.target.is_empty() && (options.git || options.edit || options.lsp)) { return .None }
     } else if options.target.is_empty() { options.workbench = true }
-    if !options.share.is_empty() && (options.workbench || options.git || options.edit || !options.pull.is_empty()) { return .None }
+    if !options.share.is_empty() && (options.workbench || options.lsp || options.git || options.edit || !options.pull.is_empty()) { return .None }
     if auto_open && !positional_port { options.browser = std.sys.Stdio.is_tty(1) }
     .Some(move options)
 }

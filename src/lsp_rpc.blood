@@ -1,0 +1,131 @@
+namespace lumen
+
+priv struct Session {
+    id: u64 = 0,
+    input: std.bytes.Bytes = std.bytes.Bytes.new(),
+    uri: str = "",
+    diagnostics: str = "[]",
+    published: bool = false,
+    deadline: u64 = 0,
+}
+
+priv fn frame(mut child: std.sys.IoChild, body: str) fails { std.sys.IoError } {
+    child.write_all("Content-Length: ${body.len()}\r\n\r\n$body")?
+}
+
+// Language servers can split the header or a UTF-8 sequence across reads,
+// or send several notifications and a response in the same write.
+priv fn message(mut child: std.sys.IoChild, mut session: Session) -> std.json.Value needs { std.sys.Clock } fails { std.sys.IoError } {
+    let invalid = std.sys.io(.Invalid, "LSP frame")
+    let split: u64 = 0
+    let limit: u64 = 0
+    loop {
+        let size = session.input.len()
+        if limit == 0 {
+            let i = std.bytes.find(session.input.view_of(), 0, size, "\r\n\r\n")
+            if i > 8192 { fail invalid }
+            if i < size {
+                let header = std.text.from_utf8_slice(session.input.view_of()[0..i]) ?? ""
+                split = i + 4
+                for line in header.split("\r\n") {
+                    if (try std.text.strip_prefix(line.ascii_lower_str(), "content-length:")) is .Ok(raw) {
+                        let length = std.num.parse_u64(raw.trim()) ?? 0
+                        if length == 0 || length > 2097152 || limit != 0 { fail invalid }
+                        limit = split + length
+                    }
+                }
+                if limit == 0 { fail invalid }
+            }
+        }
+        if limit > 0 && size >= limit {
+            let .Ok(value) = try std.json.Value.parse_bytes(session.input.view_of()[split..limit]) else { fail invalid }
+            let rest = std.bytes.Bytes.new()
+            if size > limit { rest.push_bytes(session.input.view_of()[limit..size]) }
+            session.input = move rest
+            return move value
+        }
+        let now = std.sys.Clock.now()
+        if now >= session.deadline { fail std.sys.io(.TimedOut, "LSP timeout") }
+        if child.read_stdout_within(mut session.input, session.deadline - now)? == 0 { fail invalid }
+    }
+}
+
+priv fn decoded_uri(uri: str) -> str {
+    let decoded = ""
+    std.enc.push_percent_decode_lossy(mut decoded, uri)
+    if std.os.target() is .Windows { decoded.ascii_lower_str() } else { move decoded }
+}
+
+priv fn exchange(mut child: std.sys.IoChild, mut session: Session, method: str, params: str) -> std.json.Value needs { std.sys.Clock } fails { std.sys.IoError } {
+    session.id += 1
+    let id = session.id
+    frame(mut child, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}")?
+    for _ in 0u64..512u64 {
+        let value = message(mut child, mut session)?
+        let action = (value.get("method") ?? .Null).as_str() ?? ""
+        let rpc_id = value.get("id") ?? .Null
+        if action.is_empty() && rpc_id.as_u64() == .Some(id) {
+            if (try value.get("error")).is_ok() { return .Null }
+            return value.get("result") ?? .Null
+        }
+        if action == "textDocument/publishDiagnostics" {
+            let details = value.get("params") ?? .Null
+            if decoded_uri((details.get("uri") ?? .Null).as_str() ?? "") == decoded_uri(session.uri) {
+                session.diagnostics = (details.get("diagnostics") ?? .Null).encode()
+                session.published = true
+            }
+        } else if !action.is_empty() && !rpc_id.is_null() {
+            // Never service workspace edits, commands or server-side prompts.
+            let number = rpc_id.encode()
+            frame(mut child, "{\"jsonrpc\":\"2.0\",\"id\":$number,\"error\":{\"code\":-32601,\"message\":\"Unsupported\"}}")?
+        }
+    }
+    fail std.sys.io(.Invalid, "LSP message limit")
+}
+
+priv fn root_uri(directory: str) -> str {
+    let uri = if std.os.target() is .Windows { "file:///" } else { "file://" }
+    std.enc.push_percent(mut uri, directory.replace("\\","/"), .Path)
+    if !uri.ends_with("/") { uri.push("/") }
+    uri
+}
+
+priv fn lsp_query(mut child: std.sys.IoChild, mut session: Session, job: SymbolJob, query: SymbolQuery) -> str needs { std.sys.Clock } fails { std.sys.IoError } {
+    session.deadline = std.sys.Clock.now() + 12_000_000_000
+    let root = root_uri(job.root)
+    let base = std.json.encode(root)
+    if session.id == 0 {
+        session.uri = root.clone()
+        std.enc.push_percent(mut session.uri, query.path, .Path)
+        let init = "{\"processId\":null,\"rootUri\":$base,\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-16\"]},\"textDocument\":{\"publishDiagnostics\":{},\"callHierarchy\":{}}}}"
+        let response = exchange(mut child, mut session, "initialize", init)?
+        if response.is_null() { fail std.sys.io(.Invalid, "LSP initialization") }
+        frame(mut child, r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#)?
+        let uri = std.json.encode(session.uri)
+        let lang = std.json.encode(job.language)
+        let text = std.json.encode(job.text)
+        frame(mut child, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":$uri,\"languageId\":$lang,\"version\":1,\"text\":$text}}}")?
+    }
+    let uri = std.json.encode(session.uri)
+    let position = "\"textDocument\":{\"uri\":$uri},\"position\":{\"line\":${query.line},\"character\":${query.character}}"
+    let result: std.json.Value = if query.op == "diagnostics" {
+        let report = exchange(mut child, mut session, "textDocument/diagnostic", "{\"textDocument\":{\"uri\":$uri}}")?
+        if (try report.get("items")) is .Ok(items) {
+            session.diagnostics = items.encode()
+            session.published = true
+        } else if !session.published {
+            let _ = exchange(mut child, mut session, "textDocument/hover", "{$position}")?
+        }
+        .Null
+    } else if query.op == "incomingCalls" || query.op == "outgoingCalls" {
+        let items = exchange(mut child, mut session, "textDocument/prepareCallHierarchy", "{$position}")?
+        if (try items.at(0)) is .Ok(item) {
+            let definition = item.encode()
+            exchange(mut child, mut session, "callHierarchy/${query.op}", "{\"item\":$definition}")?
+        } else { .Null }
+    } else {
+        let context = if query.op == "references" { ",\"context\":{\"includeDeclaration\":true}" } else { "" }
+        exchange(mut child, mut session, "textDocument/${query.op}", "{$position$context}")?
+    }
+    "{\"root\":$base,\"diagnostics\":${session.diagnostics},\"published\":${session.published},\"result\":${result.encode()}}"
+}
