@@ -1793,12 +1793,6 @@ async function openFile(path, line = 1, push = false, restore = null) {
   const data = boot && JSON.parse(boot.textContent);
   boot?.remove();
   const cached = data?.path === path ? data : null;
-  const pending =
-    image || (cached && !cached.partial)
-      ? null
-      : localAPI("/api/file?path=" + encodeURIComponent(path), {
-          signal: controller.signal,
-        });
   if (push) history.pushState(null, "", fileURL(path));
   file = path;
   revision = "";
@@ -1867,9 +1861,26 @@ async function openFile(path, line = 1, push = false, restore = null) {
         message("");
         remap();
         jump(line - 1);
+        // Give the preview a paint opportunity before transferring a large
+        // file. Background tabs can stop animation frames during navigation.
+        if (!document.hidden) {
+          await new Promise((resolve) => {
+            const fallback = setTimeout(resolve, 80);
+            requestAnimationFrame(() => {
+              clearTimeout(fallback);
+              setTimeout(resolve, 0);
+            });
+          });
+        }
+        if (controller.signal.aborted) return;
       }
     }
-    const response = pending ? await pending : null;
+    const response =
+      cached && !cached.partial
+        ? null
+        : await localAPI("/api/file?path=" + encodeURIComponent(path), {
+            signal: controller.signal,
+          });
     if (controller.signal.aborted) return;
     revision = response ? response.headers.get("X-Revision") : cached.revision;
 
