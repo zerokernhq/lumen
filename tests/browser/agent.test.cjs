@@ -17,6 +17,16 @@ test("suggestions replace only complete lines covering the target", () => {
   assert.equal(replace("a\n\nb", 2, change("", "y")), "a\ny\nb");
   assert.equal(replace("a\n", 1, change("a", "")), "");
   assert.equal(replace("a\nb\nc\n", 2, change("b", "")), "a\nc\n");
+  const single = plan("a\nb\nc\n", 2, change("a\nb\nc", "a\nz\nc"));
+  assert.equal(single.patch, "@@ -1,3 +1,3 @@\n a\n-b\n+z\n c");
+  assert.equal(single.added, 1);
+  assert.equal(single.removed, 1);
+  const insert = plan("a\nc", 1, change("a\nc", "a\nb\nc"));
+  assert.equal(insert.patch, "@@ -1,2 +1,3 @@\n a\n+b\n c");
+  assert.equal(insert.text, "a\nb\nc");
+  const remove = plan("a\nb\nc", 2, change("a\nb\nc", "a\nc"));
+  assert.equal(remove.patch, "@@ -1,3 +1,2 @@\n a\n-b\n c");
+  assert.equal(remove.text, "a\nc");
   assert.throws(() => replace("a\nb", 2, change("a", "x")), /match/);
   assert.throws(() => replace("a\na\na", 2, change("a\na", "x")), /Multiple/);
   assert.throws(() => replace("a", 1, change("a", "x\r")), /invalid/);

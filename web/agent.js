@@ -13,7 +13,7 @@ function replaceLines(source, line, change) {
     throw Error("The agent returned an invalid change.");
   const terminated = source.endsWith("\n");
   const lines = (terminated ? source.slice(0, -1) : source).split("\n");
-  const count = before.split("\n").length;
+  let count = before.split("\n").length;
   let start = -1;
   if (count <= 61) {
     for (
@@ -28,7 +28,27 @@ function replaceLines(source, line, change) {
     }
   }
   if (start < 0) throw Error("The proposed lines do not match this comment.");
-  const replacement = after === "" ? [] : after.split("\n");
+  // Match the entire response first, then keep unchanged edges as diff context.
+  const proposed = after === "" ? [] : after.split("\n");
+  let offset = 0;
+  while (
+    count &&
+    offset < proposed.length &&
+    lines[start] === proposed[offset]
+  ) {
+    start++;
+    count--;
+    offset++;
+  }
+  while (
+    count &&
+    proposed.length > offset &&
+    lines[start + count - 1] === proposed.at(-1)
+  ) {
+    proposed.pop();
+    count--;
+  }
+  const replacement = offset ? proposed.slice(offset) : proposed;
   const added = replacement.length;
   const first = Math.max(0, start - 3);
   const last = Math.min(lines.length, start + count + 3);
@@ -46,8 +66,8 @@ function replaceLines(source, line, change) {
       (visible - count + added) +
       " @@",
     ...prefix.map((text) => " " + text),
-    "-" + before.replaceAll("\n", "\n-"),
-    ...(added ? ["+" + after.replaceAll("\n", "\n+")] : []),
+    ...lines.slice(start, start + count).map((text) => "-" + text),
+    ...(added ? ["+" + replacement.join("\n+")] : []),
     ...suffix.map((text) => " " + text),
   ].join("\n");
   const output = lines
