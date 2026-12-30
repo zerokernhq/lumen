@@ -261,9 +261,98 @@ priv fn stageable(root: str, path: str, tracked: bool) -> bool needs { std.sys.F
     false
 }
 
+@derive(std.Json)
+priv struct CommitReview { branch: str, head: str, tree: str, files: Vec<Change> }
+
+@derive(std.Json)
+priv struct CommitRequest { branch: str, head: str, tree: str, message: str }
+
+priv fn ordinary_mode(mode: str) -> bool {
+    mode == "000000" || mode == "100644" || mode == "100755"
+}
+
+// Validate the entire staged snapshot. Filtering paths here would let a
+// hidden entry, link or submodule slip into a commit without being reviewed.
+priv fn staged_files(root: str, head: str, tree: str) -> Option<Vec<Change>> needs { std.sys.Process, std.sys.Env } {
+    let .Ok(raw) = run_git(root, ["diff-tree", "-r", "--raw", "-z", "--no-commit-id",
+        "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
+        head.clone(), tree.clone(), "--"]) else { return .None }
+    let fields = raw.split("\0")
+    let files: Vec<Change> = []
+    let i: u64 = 0
+    while i + 1 < fields.len() {
+        let meta = fields[i].split(" ")
+        let path = fields[i+1]
+        if meta.len() != 5 || !meta[0].starts_with(":") || !ordinary_mode(meta[0][1..meta[0].len()]) ||
+            !ordinary_mode(meta[1]) || !allowed(path) || path.contains("\n") || path.contains("\r") { return .None }
+        files.push(Change { path: path.clone(), status: meta[4].clone(), staged: true, unstaged: false })
+        i += 2
+    }
+    .Some(move files)
+}
+
+priv fn commit_in_progress(root: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let .Ok(raw) = run_git(root, ["rev-parse", "--absolute-git-dir"]) else { return true }
+    let dir = raw.trim()
+    for name in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG"] {
+        let meta = try std.sys.Fs.stat("$dir/$name")
+        if meta is .Err(error) && error.kind == .NotFound { continue }
+        return true
+    }
+    false
+}
+
+priv fn commit_response(root: str, req: http.Request, preview: bool) -> http.Response needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if (req.header("X-Workspace") ?? "").is_empty() { return http.Response.status(403) }
+    if checkout_error(root) is .Some(error) { return error }
+    let .Ok(signing) = run_git(root, ["config", "--bool", "--default=false", "commit.gpgSign"]) else { return http.Response.status(409) }
+    if signing.trim() != "false" { return http.Response.text(409, "Use Git to create a signed commit for this repository.") }
+    if commit_in_progress(root) { return http.Response.text(409, "Finish the current Git operation before committing.") }
+    let .Ok(ref_name) = run_git(root, ["symbolic-ref", "--quiet", "HEAD"]) else { return http.Response.text(409, "Check out a local branch first.") }
+    let branch_ref = ref_name.trim()
+    let .Ok(branch) = try std.text.strip_prefix(branch_ref, "refs/heads/") else { return http.Response.status(409) }
+    if !valid_ref(branch) { return http.Response.text(409, "Unsupported branch name.") }
+    let .Ok(parent) = run_git(root, ["rev-parse", "--verify", branch_ref.clone()]) else { return http.Response.text(409, "Make the initial commit in Git first.") }
+    let head = parent.trim()
+    let .Ok(staged) = run_git(root, ["write-tree"]) else { return http.Response.text(409, "Resolve conflicts and refresh the index.") }
+    let tree = staged.trim()
+    if !full_id(head) || !full_id(tree) { return http.Response.status(409) }
+    let .Some(files) = staged_files(root, head, tree) else {
+        return http.Response.text(409, "Only visible, regular files can be committed here. Review the index in Git.")
+    }
+    if files.is_empty() { return http.Response.text(409, "No staged changes.") }
+    if preview { return http.Response.json(200, CommitReview { branch, head, tree, files: move files }) }
+    if (req.header("Content-Type") ?? "").ascii_lower_str() != "application/json" { return http.Response.status(415) }
+    if req.body_bytes().len() > 32768 { return http.Response.status(413) }
+    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    let .Ok(draft) = try std.json.decode<CommitRequest>(raw) else { return http.Response.status(400) }
+    let message = draft.message.trim()
+    if message.is_empty() || message.contains("\0") || message.len() > 8192 {
+        return http.Response.text(400, "Enter a commit message up to 8 KiB.")
+    }
+    let stale = http.Response.text(409, "The branch or index changed. Review staged files again.")
+    if draft.branch != branch || draft.head != head || draft.tree != tree { return stale }
+    // commit-tree consumes exactly the reviewed tree, never the working copy.
+    // The final compare-and-swap also rejects a concurrently moved branch tip.
+    let .Ok(created) = run_git(root, ["-c", "user.useConfigOnly=true", "commit-tree", tree.clone(),
+        "-p", head.clone(), "--no-gpg-sign", "-m", message]) else {
+        return http.Response.text(409, "Cannot commit. Set user.name and user.email locally in this repository.")
+    }
+    let id = created.trim()
+    if !full_id(id) { return http.Response.status(409) }
+    let .Ok(latest) = run_git(root, ["write-tree"]) else { return stale }
+    let .Ok(active) = run_git(root, ["symbolic-ref", "--quiet", "HEAD"]) else { return stale }
+    if latest.trim() != tree || active.trim() != branch_ref || commit_in_progress(root) { return stale }
+    if run_git(root, ["update-ref", "-m", "commit: Lumen", branch_ref, id.clone(), head]).is_err() { return stale }
+    http.Response.ok(move id)
+}
+
 pub fn stage_response(root: str, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let raw = std.text.from_utf8_slice(req.query()) ?? ""
     let .Ok(query) = try http.parse_query<GitQuery>(raw) else { return http.Response.status(400) }
+    if query.op == "preview" || query.op == "commit" {
+        return commit_response(root, req, query.op == "preview")
+    }
     let path = query.path ?? ""
     if !allowed(path) || (query.op != "stage" && query.op != "unstage") { return http.Response.status(400) }
     if checkout_error(root) is .Some(error) { return error }

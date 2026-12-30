@@ -187,6 +187,85 @@ async function reviewChanges() {
       label,
     );
     const list = status.files;
+    if (editable && !comparison && list.some((f) => f.staged)) {
+      const review = button("Review staged files", async () => {
+        const headers = {
+          "X-Lumen": "1",
+          "X-Workspace": workspace,
+          "Content-Type": "application/json",
+        };
+        async function post(op, payload) {
+          const res = await localAPI("/api/stage?op=" + op, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok) throw Error((await res.text()) || "Commit refused");
+          return res;
+        }
+        review.disabled = true;
+        try {
+          const { files, branch, head, tree } = await (
+            await post("preview")
+          ).json();
+          if (
+            gitRequest !== token ||
+            mode !== "gitBtn" ||
+            $("dialog").open ||
+            $("editor").open
+          )
+            return;
+          const body = modal("Commit to " + branch);
+          const paths = element(
+            "pre",
+            files.map((f) => f.status + "  " + f.path).join("\n"),
+            "agentHint",
+          );
+          const info = element(
+            "p",
+            "Only staged changes will be committed. Local only, unsigned, without hooks.",
+            "agentHint",
+          );
+          const message = element("textarea", "");
+          message.setAttribute("aria-label", "Commit message");
+          message.placeholder = "Commit message";
+          message.maxLength = 8192;
+          const error = element("p", "", "agentHint");
+          error.setAttribute("role", "alert");
+          const cancel = button("Cancel", () => $("dialog").close());
+          const submit = button("Commit locally", async () => {
+            if (!message.value.trim() || submit.disabled) return;
+            submit.disabled = cancel.disabled = message.readOnly = true;
+            error.textContent = "";
+            try {
+              const result = await post("commit", {
+                head,
+                tree,
+                branch,
+                message: message.value.trim(),
+              });
+              const id = await result.text();
+              if (submit.isConnected) $("dialog").close();
+              notify("Committed locally · " + id.slice(0, 8));
+              if (mode === "gitBtn") showGit();
+            } catch (e) {
+              cancel.disabled = message.readOnly = false;
+              error.textContent = e.message;
+              if (!submit.isConnected || !$("dialog").open) notify(e.message);
+            }
+          });
+          submit.className = "action";
+          submit.disabled = true;
+          message.oninput = () => (submit.disabled = !message.value.trim());
+          body.append(paths, info, message, error, cancel, submit);
+        } catch (e) {
+          notify(e.message);
+        } finally {
+          review.disabled = false;
+        }
+      });
+      results.append(review);
+    }
     let at = 0;
     function more() {
       for (const { path, status, staged, unstaged } of list.slice(

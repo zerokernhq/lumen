@@ -66,14 +66,22 @@ class GitReader(unittest.TestCase):
             text=True,
         ).stdout
 
-    def request(self, op, status=200, post=False, **params):
+    def request(self, op, status=200, post=False, payload=None, **params):
         connection = HTTPConnection("127.0.0.1", self.port, timeout=6)
         try:
             query = urlencode({"op": op, **params})
             if post:
-                connection.request("POST", "/api/stage?" + query, headers={
-                    "Origin": f"http://127.0.0.1:{self.port}", "X-Lumen": "1",
-                })
+                connection.request("GET", "/api/files")
+                response = connection.getresponse()
+                workspace = response.headers["X-Workspace"]
+                response.read()
+                connection.request("POST", "/api/stage?" + query,
+                                   body=json.dumps(payload) if payload is not None else None,
+                                   headers={
+                                       "Origin": f"http://127.0.0.1:{self.port}",
+                                       "X-Lumen": "1", "X-Workspace": workspace,
+                                       "Content-Type": "application/json",
+                                   })
             else:
                 connection.request("GET", "/api/git?" + query)
             response = connection.getresponse()
@@ -194,3 +202,74 @@ class GitReader(unittest.TestCase):
         self.request("status", 409)
         self.start(self.root, binary="git")
         self.request("status", 409)
+
+    def prepare_commit(self):
+        self.git("config", "--local", "user.name", "Test")
+        self.git("config", "--local", "user.email", "test@example.invalid")
+        self.git("add", "new", "dir/a b", "gone")
+        self.start(self.root, edit=True)
+        preview = json.loads(self.request("preview", post=True))
+        self.assertEqual(preview["branch"], "feature/test")
+        self.assertEqual(preview["head"], self.git("rev-parse", "HEAD").strip())
+        self.assertCountEqual(
+            [(f["path"], f["status"]) for f in preview.pop("files")],
+            [("new", "A"), ("dir/a b", "M"), ("gone", "D")],
+        )
+        return dict(preview, message="local change")
+
+    def test_commit_staged_only(self):
+        self.request("preview", 403, post=True)
+        self.request("commit", 403, post=True)
+        draft = self.prepare_commit()
+        self.file.write_text("unstaged edit")
+        self.request("commit", 400, post=True, payload=dict(draft, message="  "))
+        self.request("commit", 400, post=True, payload=dict(draft, message="A" * 8193))
+        self.request("commit", 400, post=True, payload=dict(draft, message="invalid\0"))
+        if os.name != "nt":
+            for name in ["pre-commit", "post-commit", "reference-transaction"]:
+                hook = self.root / ".git" / "hooks" / name
+                hook.parent.mkdir(exist_ok=True)
+                hook.write_text("#!/bin/sh\necho hook >> hook-ran\nexit 1\n")
+                hook.chmod(0o700)
+        draft["message"] = "--author=example\n\nNo shell $(echo x)"
+        result = self.request("commit", post=True, payload=draft)
+        self.assertFalse((self.root / "hook-ran").exists())
+        self.assertEqual(result, self.git("rev-parse", "HEAD").strip())
+        self.assertEqual(draft["head"], self.git("rev-parse", "HEAD^").strip())
+        self.assertEqual(draft["tree"], self.git("rev-parse", "HEAD^{tree}").strip())
+        self.assertEqual(self.git("log", "-1", "--format=%B").strip(), draft["message"])
+        self.assertEqual(self.git("show", "HEAD:dir/a b"), "working\n")
+        self.assertEqual(self.file.read_text(), "unstaged edit")
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.request("commit", 409, post=True, payload=draft)
+        self.request("preview", 409, post=True)
+
+    def test_commit_rejects_changed_index_or_branch(self):
+        draft = self.prepare_commit()
+        self.file.write_text("changed")
+        self.git("add", "dir/a b")
+        self.request("commit", 409, post=True, payload=draft)
+        self.file.write_text("working\n")
+        self.git("add", "dir/a b")
+        self.git("switch", "-c", "other")
+        self.request("commit", 409, post=True, payload=draft)
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), draft["head"])
+        self.git("switch", "--detach")
+        self.request("preview", 409, post=True)
+
+    def test_commit_rejects_unsafe_index(self):
+        draft = self.prepare_commit()
+        self.git("config", "--local", "commit.gpgSign", "true")
+        self.request("commit", 409, post=True, payload=draft)
+        self.git("config", "--local", "--unset", "commit.gpgSign")
+        (self.root / ".git/MERGE_HEAD").write_text(self.base + "\n")
+        self.request("commit", 409, post=True, payload=draft)
+        (self.root / ".git/MERGE_HEAD").unlink()
+        self.git("add", ".env")
+        self.request("preview", 409, post=True)
+        if os.name != "nt":
+            self.git("restore", "--staged", ".env")
+            (self.root / "link").symlink_to("new")
+            self.git("add", "link")
+            self.request("preview", 409, post=True)
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), draft["head"])

@@ -383,6 +383,24 @@ test("work in a trusted local repository", async (t) => {
         },
       );
       await t.test(
+        "confirm the staged snapshot before committing locally",
+        async () => {
+          await open();
+          git("config", "user.name", "Test");
+          git("config", "user.email", "test@example.invalid");
+          git("add", "new note.txt");
+          await p.click("#gitBtn");
+          await btn("Review staged files").click();
+          const message = p.getByLabel("Commit message");
+          await message.fill("Save note");
+          assert.match(await p.locator("#dialog").innerText(), /new note.txt/);
+          await btn("Commit locally").click();
+          await message.waitFor({ state: "hidden" });
+          assert.equal(git("log", "-1", "--format=%s"), "Save note\n");
+          assert.equal(git("show", "HEAD:new note.txt"), "hello");
+        },
+      );
+      await t.test(
         "wrap on mobile, dismiss drawers and respect reduced motion",
         async () => {
           await p.emulateMedia({ reducedMotion: "reduce" });
