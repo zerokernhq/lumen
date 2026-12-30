@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+from fixture import write_cli
+
 
 class ReviewCommand(unittest.TestCase):
     def test_explicit_agent_selection(self):
@@ -16,17 +18,15 @@ class ReviewCommand(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn(b"absolute path", result.stderr)
 
-    @unittest.skipIf(os.name == "nt", "uses a POSIX test executable")
     def test_review_notes_as_one_argument(self):
         with tempfile.TemporaryDirectory() as tmp:
-            tool = Path(tmp) / "test cli"
-            tool.write_text(
-                "#!/bin/sh\n"
-                'test "$#" = 8 && test "$1" = exec && test "$4" = read-only '
-                '&& test "$7" = -- || exit 1\n'
-                'printf "%s" "$8"\n'
-            )
-            tool.chmod(0o700)
+            tool = Path(tmp) / "test cli.exe"
+            write_cli(tool, """
+import sys
+assert len(sys.argv) == 9 and sys.argv[1] == 'exec'
+assert sys.argv[4] == 'read-only' and sys.argv[7] == '--'
+sys.stdout.write(sys.argv[8])
+""")
             notes = Path(tmp) / "notes.json"
             note = {"path": "a b.txt", "line": 1, "text": "hello\nsecond line"}
             for expected, name in [(0, "a b.txt"), (2, "../elsewhere")]:

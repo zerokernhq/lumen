@@ -9,6 +9,8 @@ from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from fixture import write_cli
+
 
 BINARY = Path("lumen.exe" if os.name == "nt" else "lumen").resolve()
 
@@ -91,11 +93,13 @@ class Launch(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn(b"http://127.0.0.1", result.stdout)
 
-    @unittest.skipUnless(os.name == "posix", "uses a POSIX executable fixture")
     def test_explicit_browser_receives_single_encoded_url(self):
-        browser = self.root / "custom browser"
-        browser.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$OPEN_LOG"\n')
-        browser.chmod(0o700)
+        browser = self.root / "custom browser.exe"
+        write_cli(browser, """
+import os, sys
+from pathlib import Path
+Path(os.environ["OPEN_LOG"]).write_text(chr(10).join(sys.argv[1:]))
+""")
         log = self.root / "log"
         self.start("--open", self.source, "--port=0", BROWSER=str(browser), OPEN_LOG=str(log))
         for _ in range(100):

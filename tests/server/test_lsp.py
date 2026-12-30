@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 BINARY = Path("lumen.exe" if os.name == "nt" else "lumen").resolve()
 
+from fixture import write_cli
+
 
 class Intelligence(unittest.TestCase):
     def setUp(self):
@@ -108,10 +110,9 @@ class Intelligence(unittest.TestCase):
         self.assertIn("main", str(self.query("incomingCalls")["result"]))
         self.assertTrue(self.query("diagnostics")["published"])
 
-    @unittest.skipUnless(os.name == "posix", "requires executable Python script")
     def test_idle_launch_split_frames_and_server_reuse(self):
-        script = self.root / "stub"
-        script.write_text(r'''#!/usr/bin/env python3
+        script = self.root / "stub.exe"
+        write_cli(script, r'''
 import json,sys,pathlib
 with open("started","a") as f:
     f.write("x")
@@ -136,7 +137,6 @@ while True:
         result={"capabilities":{}} if method=="initialize" else {"contents":"âβé"}
         emit({"result":result, "id":message["id"]})
 ''')
-        script.chmod(0o700)
         self.start("--lsp", LUMEN_LSP=str(script))
         self.assertFalse((self.root / "started").exists())
         for _ in range(2):

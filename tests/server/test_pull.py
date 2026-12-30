@@ -1,14 +1,14 @@
 import json
 import os
-import shlex
 import socket
 import subprocess
-import sys
 import tempfile
 import unittest
 from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
+
+from fixture import write_cli
 
 
 URL = "https://github.com/demo-team/example/pull/123"
@@ -18,16 +18,16 @@ METADATA = json.dumps({"id": 123, "project": {"title": "nested"}, "title": TITLE
 PATCH = b"diff --git a/example b/example\n--- a/example\n+++ b/example\n@@ -1 +1 @@\n-old\n+new\n"
 
 
-@unittest.skipUnless(os.name == "posix", "fake CLI executable uses a POSIX shebang")
 class PullReader(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.fake = self.root / "fake gh"
+        self.fake = self.root / "fake gh.exe"
         self.calls = self.root / "calls"
         self.env = {
-            "LUMEN_GH": str(self.fake), "LUMEN_GLAB": str(self.root / "fake glab"),
+            **{k: os.environ[k] for k in ("SystemRoot", "TEMP", "TMP") if k in os.environ},
+            "LUMEN_GH": str(self.fake), "LUMEN_GLAB": str(self.root / "fake glab.exe"),
             "GH_DEBUG": "api", "GLAB_DEBUG_HTTP": "1",
             "GH_CONFIG_DIR": str(self.root / "github"), "GLAB_CONFIG_DIR": str(self.root / "gitlab"),
         }
@@ -62,10 +62,7 @@ if is_metadata:
 {body}
 """
         fake = Path(self.env["LUMEN_GLAB" if gitlab else "LUMEN_GH"])
-        fake.write_text(
-            f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -I -S -c {shlex.quote(program)} "$@"\n'
-        )
-        fake.chmod(0o700)
+        write_cli(fake, program)
 
     def command(self, url=URL, flag="--pr="):
         return ["./lumen", self.root, str(self.port), flag + url]

@@ -8,13 +8,15 @@ import tempfile
 import unittest
 from urllib.request import urlopen
 
+from fixture import write_cli
 
-BINARY = Path("lumen").resolve()
+
+BINARY = Path("lumen.exe" if os.name == "nt" else "lumen").resolve()
 URL = "https://github.com/example/tools/pull/42"
 MR = "https://gitlab.com/example/team/tools/-/merge_requests/42"
 
 
-@unittest.skipUnless(os.name == "posix" and shutil.which("git"), "POSIX CLI fixture")
+@unittest.skipUnless(shutil.which("git"), "requires Git")
 class Checkout(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -32,14 +34,14 @@ class Checkout(unittest.TestCase):
         self.git("commit", "-m", "base")
         self.base = self.git("rev-parse", "HEAD")
         self.git("switch", "-c", "topic")
-        self.source.write_text("reviewed\n")
+        self.source.write_bytes(b"reviewed\n")
         self.git("commit", "-am", "change")
         self.head = self.git("rev-parse", "HEAD")
         self.git("switch", "main")
         self.source.write_text("unsaved\n")
         self.git("remote", "add", "origin", "git@github.com:example/tools.git")
         hook = self.root / ".git/hooks/post-checkout"
-        hook.write_text("#!/bin/sh\ntouch " + shlex.quote(temp.name + "/ran") + "\n")
+        hook.write_bytes(("#!/bin/sh\ntouch " + shlex.quote(Path(temp.name).as_posix() + "/ran") + "\n").encode())
         hook.chmod(0o700)
         self.provider()
 
@@ -52,9 +54,8 @@ class Checkout(unittest.TestCase):
             data["diff_refs"] = {"base_sha": self.base, "head_sha": head or self.head}
         else:
             data.update(base={"sha": self.base}, head={"sha": head or self.head})
-        fake = self.root.parent / "provider"
-        fake.write_text("#!/bin/sh\necho " + shlex.quote(json.dumps(data)) + "\n")
-        fake.chmod(0o700)
+        fake = self.root.parent / "provider.exe"
+        write_cli(fake, f"print({json.dumps(data)!r})")
         self.env["LUMEN_GLAB" if gitlab else "LUMEN_GH"] = str(fake)
 
     def command(self, url):

@@ -2,15 +2,15 @@ import json
 import os
 import socket
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
 from http.client import HTTPConnection
 from pathlib import Path
 
+from fixture import write_cli
 
-@unittest.skipIf(os.name == "nt", "fake agent requires a POSIX executable script")
+
 class Agent(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -21,8 +21,9 @@ class Agent(unittest.TestCase):
         self.source = self.root / "test.py"
         self.original = "\r\n".join(f"line {i}" for i in range(1, 101)).encode()
         self.source.write_bytes(self.original)
-        self.agent = self.home / "fake"
+        self.agent = self.home / "fake.exe"
         self.env = {
+            **{k: os.environ[k] for k in ("SystemRoot", "TEMP", "TMP") if k in os.environ},
             "HOME": str(self.home),
             "PATH": os.defpath,
             "LUMEN_CODEX": str(self.agent),
@@ -34,14 +35,13 @@ class Agent(unittest.TestCase):
         self.fake("print(json.dumps(" + repr(self.reply) + "))")
 
     def fake(self, code):
-        self.agent.write_text(f"""#!{sys.executable}
+        write_cli(self.agent, f"""
 import json,os,sys
 from pathlib import Path
 assert 'TEST_SECRET' not in os.environ
 Path({str(self.log)!r}).write_text(json.dumps([sys.argv[1:], sys.stdin.read(), os.getcwd()]))
 {code}
 """)
-        self.agent.chmod(0o700)
 
     def start(self, *args):
         with socket.socket() as sock:
@@ -232,7 +232,7 @@ Path({str(self.log)!r}).write_text(json.dumps([sys.argv[1:], sys.stdin.read(), o
 
     def test_event_stream_reports_real_progress_not_agent_output(self):
         self.start("--edit", "--agent=codex")
-        self.fake("import time; print(' '*123, flush=True); time.sleep(0.65); print(json.dumps(" + repr(self.reply) + "))")
+        self.fake("import time; sys.stdout.buffer.write(b' '*124); sys.stdout.flush(); time.sleep(0.65); print(json.dumps(" + repr(self.reply) + "))")
         _, raw = self.request("suggest", 202, json.dumps(self.payload), self.headers)
         conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
         self.addCleanup(conn.close)

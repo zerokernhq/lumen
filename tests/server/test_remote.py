@@ -4,9 +4,10 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
+
+from fixture import write_cli
 
 
 BINARY = Path("lumen.exe" if os.name == "nt" else "lumen").resolve()
@@ -35,13 +36,11 @@ class TerminalActions(unittest.TestCase):
         return re.search(r"--confirm=[a-f0-9]{64}", output).group()
 
     def fake_forge(self):
-        if os.name == "nt":
-            self.skipTest("uses a POSIX executable fixture")
         self.calls = self.root / "calls"
         self.head = self.root / "head"
         self.head.write_text(HEAD)
-        self.fake = self.root / "forge"
-        self.fake.write_text(f"""#!{sys.executable}
+        self.fake = self.root / "forge.exe"
+        write_cli(self.fake, """
 import json,sys,pathlib
 args = sys.argv[1:]
 root = pathlib.Path(__file__).parent
@@ -75,7 +74,6 @@ else:
     else:
         print(json.dumps(dict(id=1, approved_by=[dict(user=dict(id=2))])))
 """)
-        self.fake.chmod(0o700)
         self.env.update(LUMEN_GH=str(self.fake), LUMEN_GLAB=str(self.fake))
 
     def test_merge_and_approve_bind_head_and_check_result(self):
