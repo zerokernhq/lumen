@@ -194,6 +194,11 @@ function refineFix(task, close) {
   );
   area.focus();
 }
+function agentComment(note) {
+  return note.endLine > note.line
+    ? "Lines " + lineLabel(note) + ": " + note.text
+    : note.text;
+}
 async function sendFix(task, source) {
   if (proposal !== task) return;
   const { note } = task;
@@ -204,7 +209,7 @@ async function sendFix(task, source) {
     const change = await requestFix(task, {
       path: note.path,
       line: note.line,
-      comment: note.text,
+      comment: agentComment(note),
       revision: source.stamp,
       history: task.history,
     });
@@ -225,7 +230,7 @@ function reviewFix(task) {
   const panel = (task.panel = element("section", "", "fix"));
   body.append(panel);
   panel.append(
-    element("p", note.path + ":" + note.line),
+    element("p", note.path + ":" + lineLabel(note)),
     element("strong", note.text),
   );
   if (task.error) {
@@ -527,7 +532,7 @@ function chooseBatch() {
       refresh();
     };
     const description = element("span", note.text);
-    description.prepend(element("strong", note.path + ":" + note.line));
+    description.prepend(element("strong", note.path + ":" + lineLabel(note)));
     label.append(check, description);
     body.append(label);
   }
@@ -553,7 +558,7 @@ async function sendBatch(batch) {
         path: n.path,
         line: n.line,
         revision: n.revision,
-        comment: n.text,
+        comment: agentComment(n),
       })),
     });
     if (changes.length !== batch.length) throw Error("Incomplete batch.");

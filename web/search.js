@@ -66,7 +66,7 @@ window.workspaceSearch = function (container, paths, openFile) {
         label +
         " · " +
         examined +
-        " files" +
+        (examined === 1 ? " file" : " files") +
         note +
         (done ? stopped : "…");
       postMessage({ done, hits, message });
@@ -178,19 +178,19 @@ window.workspaceSearch = function (container, paths, openFile) {
   }
 
   container.innerHTML = `
-    <form autocomplete="off" style="display:grid;grid-template-columns:minmax(0,1fr);gap:7px;padding:6px">
+    <form autocomplete="off" class="workspaceForm">
       <input id="workspaceQuery" enterkeyhint="search" type="search" aria-label="Search workspace" placeholder="Search workspace" maxlength="256" />
-      <input id="workspaceInclude" aria-label="Include files" placeholder="Include  *.js, src/**" maxlength="256" />
-      <input id="workspaceExclude" aria-label="Exclude files" placeholder="Exclude  test/**" maxlength="256" />
-      <div style="display:flex;gap:10px">
-        <label><input id="workspaceCase" type="checkbox" style="width:auto" /> Case</label>
-        <label><input id="workspaceRegex" type="checkbox" style="width:auto" /> Regex</label>
+      <div class="searchOptions">
+        <label><input id="workspaceCase" type="checkbox" /> Match case</label>
+        <label><input id="workspaceRegex" type="checkbox" /> Regex</label>
       </div>
+      <label>Include files<input id="workspaceInclude" placeholder="*.js, src/**" maxlength="256" /></label>
+      <label>Exclude files<input id="workspaceExclude" placeholder="test/**" maxlength="256" /></label>
       <output id="workspaceStatus" aria-live="polite"></output>
-    </form><div></div>`;
+    </form><div class="workspaceHits"></div>`;
   const form = container.querySelector("form");
   const list = container.lastElementChild;
-  const [query, include, exclude, sensitive, regex, status] = form.elements;
+  const [query, sensitive, regex, include, exclude, status] = form.elements;
   let timer, worker;
   function cancel() {
     clearTimeout(timer);
@@ -220,7 +220,23 @@ window.workspaceSearch = function (container, paths, openFile) {
       for (const { path, line, snippet } of data.hits ?? []) {
         const button = document.createElement("button");
         button.type = "button";
-        button.textContent = button.title = path + ":" + line + "  " + snippet;
+        button.title = path + ":" + line + "  " + snippet;
+        const preview = element("small", snippet);
+        if (!regex.checked) {
+          const term = query.value;
+          const start = sensitive.checked
+            ? snippet.indexOf(term)
+            : snippet.toLowerCase().indexOf(term.toLowerCase());
+          if (start >= 0) {
+            const end = start + term.length;
+            preview.replaceChildren(
+              snippet.slice(0, start),
+              element("mark", snippet.slice(start, end)),
+              snippet.slice(end),
+            );
+          }
+        }
+        button.append(element("span", path + ":" + line), preview);
         button.onclick = () => openFile(path, line, true);
         list.append(button);
       }

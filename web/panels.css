@@ -1,0 +1,230 @@
+#results {
+  line-height: 1.5;
+  padding-inline-end: 2px;
+}
+#results > p,
+#results .commandBody p,
+#results .localReview p {
+  margin: 0;
+  text-wrap: pretty;
+}
+#results > p {
+  margin: 8px 0 14px;
+}
+#results .localReview {
+  border-top: 1px solid var(--edge);
+  padding-block: 15px;
+  display: grid;
+  gap: 8px;
+}
+#results .localReview h3 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+#results .localReview svg {
+  color: var(--accent);
+}
+#results.noteList > button:not(.noteText) {
+  gap: 7px;
+  align-items: center;
+  margin-bottom: 8px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+#results.noteList > button:not(.noteText):hover {
+  border-color: var(--muted);
+}
+#patchTools {
+  gap: 7px;
+  padding-bottom: 12px;
+}
+#patchTools button {
+  min-height: 36px;
+  border-radius: 8px;
+  padding-inline: 5px;
+  font-weight: 550;
+}
+#patchTools #linkBtn,
+#results.noteList > button.panelAction {
+  color: var(--bg);
+  background: var(--accent);
+  border-color: transparent;
+}
+#patchTools #linkBtn:hover,
+#results.noteList > button.panelAction:hover {
+  background: color-mix(in srgb, var(--accent), var(--fg) 23%);
+}
+#patchTools #linkBtn:focus-visible,
+#results.noteList > button.panelAction:focus-visible {
+  outline-color: var(--bg);
+  outline-offset: -4px;
+}
+#results .commandHelp,
+#body .commandHelp {
+  padding: 0;
+  margin-inline: 0;
+  box-shadow: none;
+  border-top: 1px solid var(--edge);
+}
+#results .commandHelp summary,
+#body .commandHelp summary {
+  display: flex;
+  align-items: center;
+  color: var(--fg);
+  margin: 5px 0;
+  padding: 8px 5px;
+  width: 100%;
+  gap: 8px;
+  font-weight: 550;
+}
+#results .commandHelp summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin-right: 4px;
+  margin-left: auto;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  transition: transform 0.16s var(--ease);
+}
+#results .commandHelp[open] summary::after {
+  transform: rotate(225deg);
+}
+.commandBody,
+.reviewCommands {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.commandSnippet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 8px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  padding: 7px 8px 10px 11px;
+}
+.commandSnippet > span {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+#results .commandSnippet button,
+#body .commandSnippet button {
+  color: var(--fg);
+  background: var(--soft);
+  border: 1px solid var(--edge);
+  padding: 4px 8px;
+  min-height: 28px;
+  width: auto;
+  font-size: 12px;
+  font-weight: 550;
+}
+#results .commandSnippet button:hover,
+#body .commandSnippet button:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+#results .commandSnippet code,
+#body .commandSnippet code {
+  font: 12px/1.55 var(--mono);
+  grid-column: 1 / -1;
+  color: var(--muted);
+  background: none;
+  padding: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: all;
+}
+.commandSnippet code span {
+  display: inline-block;
+  max-width: 100%;
+}
+.workspaceForm {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#results .workspaceForm label {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 520;
+}
+#results .workspaceForm input:not([type="checkbox"]) {
+  width: 100%;
+  border-radius: 8px;
+  margin: 0;
+  min-height: 36px;
+  font-weight: 400;
+  font-size: 13px;
+}
+.searchOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#results .searchOptions label {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+  border-radius: 7px;
+  border: 1px solid var(--edge);
+  padding: 6px;
+  cursor: pointer;
+}
+#results .searchOptions label:hover {
+  border-color: var(--muted);
+}
+#results .searchOptions label:has(:checked) {
+  background: var(--selected);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.searchOptions input {
+  margin: 0;
+}
+#workspaceStatus:empty {
+  display: none;
+}
+.workspaceHits button {
+  display: grid;
+  text-align: left;
+  margin-bottom: 3px;
+}
+#results .workspaceHits button small {
+  font: 12px/1.5 var(--mono);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.workspaceHits mark {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--fg);
+  border-radius: 2px;
+}
+@media (pointer: coarse) {
+  #results .commandSnippet button,
+  #body .commandSnippet button,
+  #results .searchOptions label,
+  #results.noteList > button:not(.noteText),
+  #patchTools button {
+    min-height: 42px;
+  }
+  #results .workspaceForm input:not([type="checkbox"]) {
+    font-size: 16px;
+  }
+}

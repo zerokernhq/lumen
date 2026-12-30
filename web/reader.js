@@ -79,6 +79,7 @@ function fitKeyboard() {
   );
   const reduced =
     visualArea.scale === 1 && window.innerHeight - visualArea.height > 70;
+  document.documentElement.classList.toggle("keyboardOpen", reduced);
   style.setProperty(
     "--keyboard",
     reduced
@@ -197,7 +198,6 @@ function message(text) {
   $("message").textContent = text;
 }
 const icons = {
-  sidebar: "sidebar-simple",
   split: "columns",
   back: "arrow-left",
   forward: "arrow-right",
@@ -237,6 +237,7 @@ for (const b of document.querySelectorAll("[data-icon]")) {
     b.textContent = "";
   b.prepend(glyph(icons[b.dataset.icon] || b.dataset.icon));
 }
+$("filesBtn").append(glyph("sidebar-simple", 22));
 $("access").prepend(glyph("lock-simple", 15));
 const selectTheme = setupThemes($("themeSelect"), (theme, light) => {
   $("themeBtn").replaceChildren(glyph(light ? "moon-stars" : "sun-dim"));
@@ -261,6 +262,8 @@ function syncPanels() {
   if (!left || (right && overlay))
     $("quick").setAttribute("aria-expanded", false);
   $("filesBtn").setAttribute("aria-expanded", left);
+  $("filesBtn").title =
+    (left ? "Hide" : "Show") + " sidebar (" + shortcut("Ctrl B") + ")";
   $("outlineBtn").setAttribute("aria-expanded", right);
   $("files").inert = !left || (overlay && right);
   $("outline").inert = !right;
@@ -289,8 +292,64 @@ for (const key of ["noFiles", "noOutline"])
 syncPanels();
 $("filesBtn").onclick = () => toggle("files", mobile, "noFiles");
 $("outlineBtn").onclick = () => toggle("outline", narrow, "noOutline");
-$("back").onclick = () => history.back();
-$("forward").onclick = () => history.forward();
+// Only traverse entries created by this reader. Browser history also includes
+// the project picker and pages from outside the workspace.
+const visits = [];
+let visit = -1,
+  sequence = 0;
+history.scrollRestoration = "manual";
+function updateNavigation() {
+  for (const [id, delta, key] of [
+    ["back", -1, "←"],
+    ["forward", 1, "→"],
+  ]) {
+    const target = visit >= 0 && visits[visit + delta];
+    const control = $(id);
+    control.disabled = !target;
+    control.title =
+      (delta < 0 ? "Back" : "Forward") +
+      (target ? " to " + target.path : "") +
+      " (" +
+      shortcut("Alt " + key) +
+      ")";
+    control.onclick = () => {
+      if (!target) return;
+      $("back").disabled = $("forward").disabled = true;
+      history.go(delta);
+    };
+  }
+}
+function readerScroll() {
+  return { top: viewer.scrollTop, left: viewer.scrollLeft };
+}
+function saveViewport() {
+  if (visits[visit] && !viewer.hidden && loaded) {
+    visits[visit].scroll = readerScroll();
+  }
+}
+function visitFile(path, line, push) {
+  if (visits[visit]?.path === path) return;
+  saveViewport();
+  const entry = { path, id: performance.timeOrigin + ":" + ++sequence };
+  if (push && visit >= 0) {
+    visits.length = visit + 1;
+    visits.push(entry);
+    visit++;
+    history.pushState(entry.id, "", fileURL(path, line));
+    // Bound the trail independently of the number of files opened.
+    if (visits.length > 32) {
+      visits.shift();
+      visit--;
+    }
+  } else {
+    visits.length = 0;
+    visits.push(entry);
+    visit = 0;
+    history.replaceState(entry.id, "", fileURL(path, line));
+  }
+  updateNavigation();
+}
+updateNavigation();
 function revealPanel() {
   if (mobile.matches) panels("files");
   else {
@@ -336,6 +395,20 @@ function saveTabs() {
       positions: [...positions].slice(-40),
     });
 }
+$("tabs").addEventListener(
+  "wheel",
+  (event) => {
+    const bar = event.currentTarget;
+    if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY)
+      return;
+    const unit =
+      event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bar.clientWidth : 1;
+    const start = bar.scrollLeft;
+    bar.scrollLeft += event.deltaY * unit;
+    if (bar.scrollLeft !== start) event.preventDefault();
+  },
+  { passive: false },
+);
 function tabBar() {
   const bar = $("tabs");
   const previous =
@@ -406,6 +479,9 @@ function closeTab(path) {
     loaded = false;
     revision = "";
     history.replaceState(null, "", fileURL());
+    visits.length = 0;
+    visit = -1;
+    updateNavigation();
     sourceView();
     $("symbols").replaceChildren();
     $("path").replaceChildren();
@@ -425,10 +501,12 @@ function closeTab(path) {
   saveTabs();
 }
 function entry(path, label) {
-  const node = button(label, () =>
-    openFile(path, positions.get(path) || 1, true),
-  );
-  node.prepend(fileIcon(path));
+  const node = button("", () => openFile(path, positions.get(path) || 1, true));
+  const text = element("span", base(path));
+  const slash = path.lastIndexOf("/");
+  if (label === path && slash > 0)
+    text.append(element("small", path.slice(0, slash)));
+  node.append(fileIcon(path), text);
   node.title = path;
   if (path === file) node.setAttribute("aria-current", "page");
   return node;
@@ -449,7 +527,9 @@ function folder(parent, items, prefix) {
   }
   for (const [key, children] of groups) {
     const dir = element("details", "");
-    const heading = element("summary", key.slice(prefix.length, -1));
+    const heading = element("summary", "");
+    heading.title = key;
+    heading.append(element("span", key.slice(prefix.length, -1)));
     heading.prepend(glyph("caret-right", 13), glyph("folder", 17));
     dir.append(heading);
     function populate() {
@@ -729,6 +809,157 @@ function remap() {
   }
   resetLayout();
 }
+function lineLabel(note) {
+  return note.line + (note.endLine > note.line ? "–" + note.endLine : "");
+}
+
+let selectedSource;
+const sourceActions = element("div", "");
+sourceActions.id = "sourceActions";
+const selectionLabel = element("span", "");
+const dismissSelection = button("", () => {
+  showSelection(null);
+  viewer.focus();
+});
+dismissSelection.setAttribute("aria-label", "Clear selection");
+dismissSelection.append(glyph("x", 16));
+async function copyText(text, label, success) {
+  try {
+    await navigator.clipboard.writeText(text);
+    notify(success);
+  } catch {
+    // Browsers can disable clipboard access on a phone using a LAN link.
+    if ($("dialog").open) return;
+    const body = modal("Copy manually");
+    const area = element("textarea", "");
+    area.setAttribute("aria-label", label);
+    area.readOnly = true;
+    area.value = text;
+    body.append(
+      element("p", "Use your device’s copy action on the selected text."),
+      area,
+    );
+    area.focus();
+    area.select();
+  }
+}
+const copySource = button("Copy", () =>
+  copyText(selectedText(), "Selected code", "Code copied"),
+);
+copySource.title = shortcut("Ctrl C");
+sourceActions.append(dismissSelection, selectionLabel, copySource);
+$("tools").prepend(sourceActions);
+$("noteBtn").append(element("span", "Note"));
+$("tools").addEventListener("mousedown", (e) => {
+  if (selectedSource) e.preventDefault();
+});
+
+function showSelection(next) {
+  if (!next && !selectedSource) return;
+  if (!next && selectedSource.range && rows.contains(getSelection().anchorNode))
+    getSelection().removeAllRanges();
+  if (
+    next?.range &&
+    selectedSource?.line === next.line &&
+    selectedSource.endLine === next.endLine
+  ) {
+    selectedSource = next;
+    return;
+  }
+  selectedSource = next;
+  $("tools").classList.toggle("selecting", !!next);
+  if (next) selectionLabel.textContent = "L" + lineLabel(next);
+  for (const row of rows.children)
+    row.classList.toggle("inSelection", includesRow(next, +row.dataset.index));
+}
+function includesRow(selection, index) {
+  return (
+    !!selection && index >= selection.line - 1 && index < selection.endLine
+  );
+}
+function selectLines(anchor, index) {
+  jump(index);
+  viewer.focus({ preventScroll: true });
+  showSelection({
+    anchor,
+    line: Math.min(anchor, current) + 1,
+    endLine: Math.max(anchor, current) + 1,
+  });
+}
+function sourceRow(node) {
+  return (
+    node.nodeType === Node.TEXT_NODE ? node.parentElement : node
+  ).closest?.("#rows .line");
+}
+document.addEventListener("selectionchange", () => {
+  const sel = getSelection();
+  if (!sel.isCollapsed && sel.rangeCount && !viewer.hidden && loaded) {
+    const range = sel.getRangeAt(0);
+    const first = sourceRow(range.startContainer);
+    const last = sourceRow(range.endContainer);
+    if (first && last)
+      return showSelection({
+        line: +first.dataset.index + 1,
+        endLine: +last.dataset.index + 1,
+        range,
+      });
+  }
+  if (selectedSource?.range) showSelection(null);
+});
+// DOM selections also span gutter buttons and syntax spans. Read the actual
+// source between the two character offsets, including empty and folded lines.
+function selectedText() {
+  const { line, endLine, range } = selectedSource;
+  const block = lines.slice(line - 1, endLine);
+  if (range) {
+    const offset = (node, pos) => {
+      const code = sourceRow(node).querySelector("code");
+      const prefix = document.createRange();
+      prefix.selectNodeContents(code);
+      if (!code.contains(node))
+        return prefix.comparePoint(node, pos) < 0 ? 0 : code.textContent.length;
+      prefix.setEnd(node, pos);
+      return prefix.toString().length;
+    };
+    block[block.length - 1] = block
+      .at(-1)
+      .slice(0, offset(range.endContainer, range.endOffset));
+    block[0] = block[0].slice(offset(range.startContainer, range.startOffset));
+  }
+  return block.join("\n");
+}
+viewer.addEventListener("copy", (e) => {
+  if (!selectedSource || !e.clipboardData) return;
+  e.clipboardData.setData("text/plain", selectedText());
+  e.preventDefault();
+});
+viewer.addEventListener("keydown", (e) => {
+  if (
+    e.shiftKey &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    ["ArrowDown", "ArrowUp"].includes(e.key) &&
+    loaded &&
+    lines.length
+  ) {
+    e.preventDefault();
+    selectLines(
+      selectedSource?.anchor ?? current,
+      current + (e.key === "ArrowDown" ? 1 : -1),
+    );
+  }
+});
+rows.addEventListener("click", (e) => {
+  if (
+    e.target.closest("code") &&
+    selectedSource &&
+    !selectedSource.range &&
+    getSelection().isCollapsed
+  )
+    showSelection(null);
+});
+
 function render(force = false) {
   const first = Math.max(0, rowAt(viewer.scrollTop) - 8);
   const end = Math.min(
@@ -769,18 +1000,40 @@ function render(force = false) {
         text.slice(hit.pos + hit.length),
       );
     } else paint(code, lines[i]);
-    const number = button(i + 1, () => jump(i));
+    if (includesRow(selectedSource, i)) row.classList.add("inSelection");
+    const number = button(i + 1, (event) => {
+      const touch = event.pointerType === "touch" || mobile.matches;
+      if (
+        event.shiftKey ||
+        (touch && (!note || selectedSource?.anchor != null))
+      )
+        return selectLines(
+          selectedSource?.anchor ?? (event.shiftKey ? current : i),
+          i,
+        );
+      jump(i);
+      viewer.focus({ preventScroll: true });
+      if (note) editNote(note);
+    });
+    number.title = "Select line · Shift-click to extend";
     const note = notes.find(
       (n) => !n.patch && n.path === file && n.line === i + 1,
     );
     if (note) {
       if (!note.resolved) number.className = "annotated";
-      number.onclick = () => {
-        jump(i);
-        editNote(note);
-      };
       number.title = note.text;
     }
+    if (
+      notes.some(
+        (n) =>
+          !n.patch &&
+          !n.resolved &&
+          n.path === file &&
+          n.line <= i &&
+          n.endLine >= i + 1,
+      )
+    )
+      row.classList.add("noteRange");
     markSymbol?.(i, number);
     row.append(number, code);
     if (folded.has(i)) {
@@ -875,6 +1128,7 @@ function formatCount(n) {
   return n < 1000 ? String(n) : String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 function jump(i) {
+  showSelection(null);
   if (!lines.length) return;
   current = Math.max(0, Math.min(lines.length - 1, i));
   for (const [start, end] of folded)
@@ -892,7 +1146,7 @@ function jump(i) {
   if (file) {
     positions.set(file, current + 1);
     const url = fileURL(file, current + 1);
-    if (location.search !== url) history.replaceState(null, "", url);
+    if (location.search !== url) history.replaceState(history.state, "", url);
   }
   render(true);
   if (extra) {
@@ -927,6 +1181,7 @@ async function fold() {
 }
 $("foldBtn").onclick = fold;
 function sourceView() {
+  showSelection(null);
   document.body.classList.remove("reviewing");
   refreshReview = returnToPatch = null;
   $("reviewHead").replaceChildren();
@@ -969,7 +1224,7 @@ async function preview() {
 }
 $("previewBtn").onclick = preview;
 function symbol(name, line, type) {
-  const node = button(name, () => {
+  const node = button("", () => {
     panels();
     if (markdown(file) && !$("preview").hidden) {
       const heading = $("preview").querySelector('[data-line="' + line + '"]');
@@ -982,6 +1237,7 @@ function symbol(name, line, type) {
     jump(line);
     viewer.focus();
   });
+  node.append(element("span", name));
   node.dataset.line = line;
   node.dataset.number = line + 1;
   node.prepend(
@@ -1165,11 +1421,45 @@ async function batchNotes() {
     notify("Could not load agent tools");
   }
 }
+function commandSnippet(label, command) {
+  const block = element("div", "", "commandSnippet");
+  const code = element("code", "");
+  // Keep short flags together without changing the text copied into a shell.
+  for (const token of command.split(/(\s+)/))
+    code.append(token.startsWith("--") ? element("span", token) : token);
+  const copy = button("Copy", async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      copy.textContent = "Copied";
+    } catch {
+      window.getSelection()?.selectAllChildren(code);
+      copy.textContent = "Selected";
+    }
+    setTimeout(() => (copy.textContent = "Copy"), 1800);
+  });
+  copy.setAttribute(
+    "aria-label",
+    label ? "Copy " + label + " command" : "Copy command",
+  );
+  copy.setAttribute("aria-live", "polite");
+  block.append(element("span", label || "Terminal"), copy, code);
+  return block;
+}
+function commandHelp(title, ...items) {
+  const help = element("details", "", "commandHelp");
+  const body = element("div", "", "commandBody");
+  body.append(...items);
+  help.append(element("summary", title), body);
+  return help;
+}
 function showNotes() {
+  const add = button("Add a note", addNote);
+  add.prepend(glyph("note-pencil", 16));
+  add.className = "panelAction";
   results.replaceChildren(
     document.body.classList.contains("reviewing")
       ? element("p", "Select a line number in the diff to add a review note.")
-      : button("Add a note", addNote),
+      : add,
   );
   if (agent && !proposal && notes.some((n) => !n.resolved && !n.patch))
     results.append(button("Batch fixes", batchNotes));
@@ -1191,7 +1481,7 @@ function showNotes() {
         (note.patch ? "Patch · " : "") +
         note.path +
         ":" +
-        note.line +
+        lineLabel(note) +
         " · " +
         note.text,
       () =>
@@ -1208,15 +1498,29 @@ function showNotes() {
       element("p", "Notes stay in this browser for this workspace."),
     );
   else results.append(button("Export notes", () => downloadNotes(notes)));
-  if (!agent) {
-    const help = element("details", "");
-    help.append(
-      element("summary", "Connect a coding agent"),
+  if (!agent && !document.body.hasAttribute("data-shared")) {
+    const windows = /^Win/i.test(
+      navigator.userAgentData?.platform || navigator.platform,
+    );
+    const help = commandHelp(
+      "Connect a coding agent",
       element(
         "p",
-        "On a trusted checkout, set LUMEN_CODEX or LUMEN_CLAUDE to the CLI’s absolute path. Start Lumen with --edit and --agent=codex or --agent=claude.",
+        "Run in a trusted project using " +
+          (windows ? "PowerShell" : "your shell") +
+          ". Local clients can edit files and send excerpts to your agent at your expense.",
       ),
     );
+    for (const name of ["Codex", "Claude"]) {
+      const cli = name.toLowerCase();
+      const setting = "LUMEN_" + name.toUpperCase();
+      const setup = windows
+        ? `$env:${setting} = (Get-Command ${cli}.exe -ErrorAction Stop).Source; `
+        : `${setting}="$(command -v ${cli})" `;
+      help.lastElementChild.append(
+        commandSnippet(name, setup + "lumen . --edit --agent=" + cli),
+      );
+    }
     results.append(help);
   }
 }
@@ -1292,7 +1596,11 @@ function editNote(note, context) {
   const location = element("div", "", "noteLocation");
   const path = element("span", note.path);
   path.title = note.path;
-  location.append(fileIcon(note.path), path, element("b", "L" + note.line));
+  location.append(
+    fileIcon(note.path),
+    path,
+    element("b", "L" + lineLabel(note)),
+  );
   const area = element("textarea", "");
   area.value = note.text;
   area.maxLength = 4000;
@@ -1384,9 +1692,11 @@ function editNote(note, context) {
           ? "Preview the matching local lines before sending this note to " +
             agent +
             "."
-          : "Sends this note, file path and up to 61 lines to " +
-            agent +
-            ". Review before applying.",
+          : note.endLine > note.line + 30
+            ? "Only the first 31 selected lines fit the agent context. Select a shorter range to send it in full."
+            : "Sends this note, file path and up to 61 lines to " +
+              agent +
+              ". Review before applying.",
       "agentHint",
     );
     ask.disabled = !!proposal;
@@ -1407,12 +1717,19 @@ function addNote() {
   if (!$("reviewHead").hidden)
     return notify("Select a line number in the diff to add a review note");
   if (!workspace || !lines.length) return notify("Open source first");
+  const { line, endLine } = selectedSource || { line: current + 1 };
+  showSelection(null);
   editNote(
     notes.find(
-      (n) => !n.patch && n.path === file && n.line === current + 1,
+      (n) =>
+        !n.patch &&
+        n.path === file &&
+        n.line === line &&
+        (!endLine || (n.endLine || n.line) === endLine),
     ) || {
       path: file,
-      line: current + 1,
+      line,
+      ...(endLine > line ? { endLine } : {}),
       ...(editable ? { revision } : {}),
       text: "",
     },
@@ -1438,14 +1755,13 @@ async function showGit() {
     notify("Review unavailable");
   }
 }
-async function copyLocation() {
-  if (!file) return;
-  try {
-    await navigator.clipboard.writeText(file + ":" + (current + 1));
-    notify("Location copied");
-  } catch {
-    notify("Clipboard unavailable");
-  }
+function copyLocation() {
+  if (file)
+    return copyText(
+      file + ":" + (current + 1),
+      "File and line",
+      "Location copied",
+    );
 }
 $("language").onclick = copyLocation;
 const minimap = element("div", "", "minimap");
@@ -1508,9 +1824,23 @@ function showChangedFiles() {
   results.querySelector("input[type=search]")?.focus();
 }
 const commandPanel = $("commands");
+const commandQuery = $("commandQuery");
+const commandList = $("commandList");
+commandQuery.oninput = () => {
+  const terms = commandQuery.value.toLowerCase().trim().split(/\s+/);
+  for (const item of commandList.children) {
+    const text = item.textContent.toLowerCase();
+    item.hidden = !terms.every((term) => text.includes(term));
+  }
+  $("commandEmpty").hidden = !!commandList.querySelector(
+    "button:not([hidden])",
+  );
+  commandList.scrollTop = 0;
+};
 function commands() {
-  const body = $("commandList");
-  body.replaceChildren();
+  commandList.replaceChildren();
+  commandQuery.value = "";
+  $("commandEmpty").hidden = true;
   commandPanel.style.setProperty(
     "--anchor",
     $("menuBtn").getBoundingClientRect().left + "px",
@@ -1533,6 +1863,7 @@ function commands() {
               write("minimap", showMap);
               drawMap();
             },
+            "columns",
           ],
         ]
       : []),
@@ -1548,7 +1879,7 @@ function commands() {
     ["Wrap long lines", "", $("wrapBtn")],
     ["Share source", "", $("shareBtn")],
     ["Find in file", "Ctrl F", $("findBtn")],
-    ["Go to line", "Ctrl G", go],
+    ["Go to line", "Ctrl G", go, "hash"],
     [
       "Jump to symbol",
       "Ctrl Shift O",
@@ -1560,17 +1891,24 @@ function commands() {
         }
         $("symbolFilter").select();
       },
+      "tree-view",
     ],
-    ["Fold current block", "Alt F", fold],
-    ["Copy file and line", "", copyLocation],
-    ["Add line note", "Alt N", addNote],
+    ["Fold current block", "Alt F", fold, "caret-double-up"],
+    ["Copy file and line", "", copyLocation, "file-text"],
+    ["Add line note", "Alt N", addNote, "note-pencil"],
     ...(notes.some((n) => !n.patch && n.path === file && !n.resolved)
       ? [
-          ["Next open note", "F8", () => nextNote(false)],
-          ["Previous open note", "Shift F8", () => nextNote(true)],
+          ["Next open note", "F8", () => nextNote(false), "arrow-down"],
+          ["Previous open note", "Shift F8", () => nextNote(true), "arrow-up"],
         ]
       : []),
-    ["Close tab", "Alt W", () => closeTab(file)],
+    ...(tabs.length > 1
+      ? [
+          ["Previous tab", "Alt [", () => switchTab(-1), "caret-left"],
+          ["Next tab", "Alt ]", () => switchTab(1), "caret-right"],
+        ]
+      : []),
+    ["Close tab", "Alt W", () => closeTab(file), "x"],
     ...(!mobile.matches
       ? [
           [
@@ -1586,9 +1924,10 @@ function commands() {
       () => {
         watching = !watching;
       },
+      "arrows-clockwise",
     ],
-    ["Zoom in", "Ctrl +", () => zoom(height - 8)],
-    ["Zoom out", "Ctrl -", () => zoom(height - 10)],
+    ["Zoom in", "Ctrl +", () => zoom(height - 8), "magnifying-glass"],
+    ["Zoom out", "Ctrl -", () => zoom(height - 10), "magnifying-glass"],
   ];
   const reviewActions = [
     [
@@ -1607,7 +1946,9 @@ function commands() {
       ? [["Back to projects", "", () => location.assign("/"), "folder-open"]]
       : []),
     ["Quick open", "Ctrl P", $("quick")],
-    ["Toggle sidebar", "Ctrl B", $("filesBtn")],
+    ["Toggle sidebar", "Ctrl B", $("filesBtn"), "sidebar-simple"],
+    ...($("back").disabled ? [] : [["Go back", "Alt ←", $("back")]]),
+    ...($("forward").disabled ? [] : [["Go forward", "Alt →", $("forward")]]),
     [
       "Search workspace",
       "Ctrl Shift F",
@@ -1615,6 +1956,7 @@ function commands() {
         revealPanel();
         side("workspaceSearch");
       },
+      "magnifying-glass",
     ],
     ...($("reviewHead").hidden && file ? sourceActions : []),
     ...(agent
@@ -1622,37 +1964,64 @@ function commands() {
       : []),
     ["Refresh workspace", "", $("refresh")],
   ]) {
+    if (!action) continue;
     const b = button(label, () => {
       commandPanel.hidePopover();
       if (typeof action === "function") action();
       else action.click();
     });
-    if (icon) b.prepend(glyph(icon, 17));
+    const kind = action.dataset?.icon;
+    b.prepend(glyph(icon || icons[kind] || kind || "command", 17));
     if (key) b.append(element("kbd", shortcut(key)));
-    body.append(b);
+    commandList.append(b);
   }
 }
 commandPanel.addEventListener("beforetoggle", (e) => {
   if (e.newState === "open") {
+    commandQuery.autofocus = matchMedia("(pointer: fine)").matches;
     panels();
     commands();
-    $("commandList").scrollTop = 0;
+    commandList.scrollTop = 0;
   }
 });
 commandPanel.onkeydown = (e) => {
-  if (e.target === $("themeSelect")) return;
+  if (e.isComposing || e.target === $("themeSelect")) return;
+  if (e.target === commandQuery) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commandList.querySelector("button:not([hidden]):enabled")?.click();
+      return;
+    }
+    if (["Home", "End"].includes(e.key)) return;
+  } else if (
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    (e.key === "Backspace" || (e.key.length === 1 && e.key !== " "))
+  ) {
+    commandQuery.focus();
+    return;
+  }
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
   e.preventDefault();
-  const items = Array.from($("commandList").children);
+  const items = Array.from(
+    commandList.querySelectorAll("button:not([hidden]):enabled"),
+  );
+  if (!items.length) return;
   const i = items.indexOf(document.activeElement);
   const target =
     e.key === "Home"
       ? 0
-      : e.key === "End"
+      : e.key === "End" || (i === -1 && e.key === "ArrowUp")
         ? items.length - 1
         : (i + (e.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
   items[target].focus();
 };
+function switchTab(delta) {
+  if (tabs.length < 2) return;
+  const path = tabs[(tabs.indexOf(file) + delta + tabs.length) % tabs.length];
+  openFile(path, positions.get(path) || 1, true);
+}
 window.onkeydown = (e) => {
   if (
     e.isComposing ||
@@ -1675,10 +2044,12 @@ window.onkeydown = (e) => {
       $("menuBtn").focus();
       return;
     }
-    if (!e.metaKey && !e.ctrlKey && !e.altKey) return;
+    if (e.target === commandQuery || (!e.metaKey && !e.ctrlKey && !e.altKey))
+      return;
     commandPanel.hidePopover();
   }
   if (e.key === "Escape") {
+    if (selectedSource) return dismissSelection.click();
     if ($("quick").getAttribute("aria-expanded") === "true")
       return $("quick").click();
     panels();
@@ -1717,6 +2088,18 @@ window.onkeydown = (e) => {
       return;
     }
   }
+  if (
+    e.altKey &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.shiftKey &&
+    (key === "arrowleft" || key === "arrowright") &&
+    !e.target.matches("input, textarea, select, [contenteditable]")
+  ) {
+    e.preventDefault();
+    if (!e.repeat) $(key === "arrowleft" ? "back" : "forward").click();
+    return;
+  }
   const inReview = !$("reviewHead").hidden;
   if (
     !inReview &&
@@ -1745,14 +2128,7 @@ window.onkeydown = (e) => {
     if (k === "w") closeTab(file);
     else if (k === "n" || k === "e") addNote();
     else if (k === "f") fold();
-    else if (tabs.length) {
-      const path =
-        tabs[
-          (tabs.indexOf(file) + (k === "]" ? 1 : -1) + tabs.length) %
-            tabs.length
-        ];
-      openFile(path, positions.get(path) || 1, true);
-    }
+    else switchTab(k === "]" ? 1 : -1);
     return;
   }
   if (!e.metaKey && !e.ctrlKey) return;
@@ -1785,8 +2161,7 @@ window.onkeydown = (e) => {
   } else if (Object.hasOwn(actions, k)) {
     e.preventDefault();
     actions[k].click();
-    if (actions[k] === $("menuBtn"))
-      $("commandList").firstElementChild?.focus();
+    if (actions[k] === $("menuBtn")) commandQuery.focus();
   }
 };
 async function readText(response, line, signal) {
@@ -1826,7 +2201,7 @@ async function openFile(path, line = 1, push = false, restore = null) {
   const data = boot && JSON.parse(boot.textContent);
   boot?.remove();
   const cached = data?.path === path ? data : null;
-  if (push) history.pushState(null, "", fileURL(path));
+  visitFile(path, line, push);
   file = path;
   revision = "";
   loaded = false;
@@ -1948,7 +2323,11 @@ async function openFile(path, line = 1, push = false, restore = null) {
     jump(selected);
     loaded = true;
     drawMap();
-    if (restore !== null) viewer.scrollTop = restore;
+    if (restore !== null) {
+      viewer.scrollTop = restore.top;
+      render();
+      viewer.scrollLeft = restore.left;
+    }
     if (find.value) search();
     requestAnimationFrame(() => {
       setTimeout(() => {
@@ -1968,8 +2347,17 @@ async function openFile(path, line = 1, push = false, restore = null) {
   }
 }
 function locationFile() {
+  saveViewport();
+  visit = visits.findIndex((entry) => entry.id === history.state);
+  updateNavigation();
   const q = new URLSearchParams(location.search);
-  if (q.get("path")) openFile(q.get("path"), parseInt(q.get("line"), 10) || 1);
+  if (q.get("path"))
+    openFile(
+      q.get("path"),
+      parseInt(q.get("line"), 10) || 1,
+      false,
+      visits[visit]?.scroll,
+    );
   else if (file) closeTab(file);
 }
 window.onpopstate = locationFile;
@@ -2123,7 +2511,7 @@ async function index() {
 }
 $("refresh").onclick = () => {
   index();
-  if (file) openFile(file, current + 1, false, viewer.scrollTop);
+  if (file) openFile(file, current + 1, false, readerScroll());
   if (mode === "gitBtn") showGit();
 };
 let checking = false;
@@ -2152,7 +2540,7 @@ async function checkFile() {
     }
     if (stamp !== revision) {
       notify("Source changed · reloading");
-      openFile(file, current + 1, false, viewer.scrollTop);
+      openFile(file, current + 1, false, readerScroll());
     }
   } catch {
     notify("Server unavailable");

@@ -9,14 +9,17 @@
       href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%20fill%3D%22%23ffbf45%22%3E%3Cpath%20d%3D%22M2%203h5v26H2zM9%2026%2011%203l5%201-5%2022zM12%2026%2021%206l4%203-11%2018zM15%2027l12-13%203%205-13%209zM18%2029l12-6v6z%22/%3E%3C/svg%3E"
     />
     <style>
+      /* controls.css */
       /* reader.css */
       /* dialogs.css */
+      /* panels.css */
+      /* selection.css */
     </style>
   </head>
   <body autocapitalize="off" autocorrect="off" spellcheck="false">
     <header>
-      <strong
-        ><span class="logo" aria-hidden="true"
+      <button id="filesBtn" aria-controls="files" aria-label="Toggle sidebar">
+        <span class="logo" aria-hidden="true"
           ><svg
             xmlns="http://www.w3.org/2000/svg"
             viewBox="0 0 32 32"
@@ -24,9 +27,10 @@
           >
             <path
               d="M2 3h5v26H2zM9 26 11 3l5 1-5 22zM12 26 21 6l4 3-11 18zM15 27l12-13 3 5-13 9zM18 29l12-6v6z"
-            /></svg></span
-        >Lumen</strong
-      >
+            /></svg
+        ></span>
+      </button>
+      <strong>Lumen</strong>
       <div class="rail">
         <div class="modes" role="group" aria-label="Workspace tools">
           <button
@@ -60,9 +64,6 @@
           Menu
         </button>
       </div>
-      <button id="filesBtn" data-icon="sidebar" title="Toggle files (Ctrl+B)">
-        Files
-      </button>
       <button id="back" data-icon="back" title="Back">Back</button>
       <button id="forward" data-icon="forward" title="Forward">Forward</button>
       <button id="quick" data-icon="search">Quick open<kbd>Ctrl P</kbd></button>
@@ -217,7 +218,17 @@
         <h2>Commands</h2>
         <span id="access"><span id="readonly">Read only</span></span>
       </div>
+      <input
+        id="commandQuery"
+        type="search"
+        aria-label="Filter commands"
+        aria-controls="commandList"
+        placeholder="Filter commands…"
+        autocomplete="off"
+        enterkeyhint="go"
+      />
       <div id="commandList"></div>
+      <p id="commandEmpty" role="status" hidden>No matching commands</p>
       <label id="themeField">Theme<select id="themeSelect"></select></label>
     </section>
     <dialog id="editor" aria-labelledby="editorTitle">

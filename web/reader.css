@@ -49,8 +49,9 @@ body {
     sans-serif;
   display: grid;
 
-  --left: clamp(245px, 20vw, 320px);
-  --right: clamp(222px, 18vw, 320px);
+  --sidebar-width: clamp(258px, 21vw, 332px);
+  --left: var(--sidebar-width);
+  --right: clamp(226px, 18vw, 320px);
 
   --top: 56px;
   --bottom: 30px;
@@ -157,7 +158,7 @@ summary {
     background 0.12s,
     color 0.12s;
 }
-button:hover,
+button:where(:enabled):hover,
 summary:hover {
   background: var(--hover);
   color: var(--fg);
@@ -228,6 +229,7 @@ aside {
   background: var(--soft);
   border-right: 1px solid var(--edge);
   padding: 0 12px 10px;
+  overscroll-behavior: contain;
 }
 #outline {
   border-left: 1px solid var(--edge);
@@ -258,13 +260,63 @@ h2 {
   flex: none;
 }
 
-.logo {
-  display: flex;
+#filesBtn {
+  order: -3;
+  flex: none;
+  display: grid;
+  place-items: center;
+  margin-left: -6px;
+  padding: 0;
+  width: 38px;
+  height: 38px;
   color: var(--accent);
+  border-radius: 9px;
+}
+#filesBtn > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity 150ms,
+    transform 180ms var(--ease);
+}
+#filesBtn .logo {
+  display: flex;
 }
 .logo svg {
   width: 26px;
   height: 26px;
+}
+@media (hover: hover) and (min-width: 721px) {
+  #filesBtn > svg,
+  #filesBtn:is(:hover, :focus-visible) .logo {
+    opacity: 0;
+    transform: scale(0.78);
+  }
+  #filesBtn:is(:hover, :focus-visible) > svg {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (hover: none), (max-width: 720px) {
+  #filesBtn {
+    width: 44px;
+    height: 44px;
+    margin-left: -3px;
+  }
+  #filesBtn[aria-expanded="true"] {
+    background: var(--selected);
+  }
+  #filesBtn .logo {
+    transform: translate(-4px, -3px);
+  }
+  #filesBtn > svg {
+    transform: translate(9px, 8px);
+    width: 18px;
+    height: 18px;
+    padding: 2px;
+    border-radius: 4px;
+    color: var(--fg);
+    background: var(--soft);
+  }
 }
 header {
   background: var(--soft);
@@ -295,9 +347,6 @@ strong {
 }
 .rail button[aria-pressed="true"] svg {
   color: var(--accent);
-}
-#filesBtn {
-  order: -1;
 }
 header strong {
   order: -2;
@@ -375,7 +424,8 @@ nav {
   overflow: auto;
   min-height: 0;
   margin-top: 10px;
-  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  scroll-padding: 6px;
   flex: 1;
 }
 nav button,
@@ -399,6 +449,22 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 @media (prefers-reduced-motion: no-preference) {
+  @supports (interpolate-size: allow-keywords) {
+    :is(#body, #results, #fixView) details::details-content {
+      interpolate-size: allow-keywords;
+      height: 0;
+      opacity: 0;
+      overflow: clip;
+      transition:
+        height 190ms var(--ease),
+        opacity 150ms,
+        content-visibility 190ms allow-discrete;
+    }
+    :is(#body, #results, #fixView) details[open]::details-content {
+      height: auto;
+      opacity: 1;
+    }
+  }
   #tree details::details-content {
     display: grid;
     grid-template-rows: 0fr;
@@ -418,6 +484,10 @@ body {
 #tree svg,
 #symbols svg,
 .tab button svg {
+  flex: none;
+  color: var(--muted);
+}
+.tab button svg {
   display: inline-block;
   vertical-align: middle;
   margin: -2px 9px 0 0;
@@ -434,10 +504,10 @@ summary::-webkit-details-marker {
   display: none;
 }
 summary svg:first-child {
-  transition: transform 0.17s;
+  transition: transform 0.17s var(--ease);
 }
 #tree summary svg:first-child {
-  margin-right: 5px;
+  margin-right: -4px;
 }
 details[open] > summary svg:first-child {
   transform: rotate(90deg);
@@ -462,37 +532,88 @@ details[open] > summary svg:first-child {
 #symbols [data-glyph="cube"] {
   color: var(--sky);
 }
-#tree [aria-current],
-#symbols [aria-current] {
-  color: var(--fg);
-  font-weight: 550;
+#tree :is(summary, button),
+#symbols button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  padding: 5px 8px;
 }
-#tree button,
-summary {
-  padding-block: 6px;
+#tree :is(summary, button) span,
+#symbols button span,
+#tree small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
-details {
-  padding-left: 15px;
+#tree small {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 16px;
+  direction: rtl;
+  text-align: left;
 }
-details[open] {
+#tree details {
+  padding-left: min(14px, 5%);
+}
+#tree details[open] {
   box-shadow: inset 1px 0 var(--edge);
 }
-summary {
-  margin-left: -15px;
-  width: calc(100% + 15px);
+#tree summary {
+  margin-left: max(-14px, -5%);
+  width: calc(100% + min(14px, 5%));
   background: var(--soft);
+}
+#tree summary:hover {
+  background: var(--hover);
 }
 #symbols button {
   font: 12.5px/20px var(--mono);
 }
-
+#tree [aria-current],
+#symbols [aria-current],
+.rail button[aria-pressed="true"],
+#tools button[aria-pressed="true"],
+main:has(#bar:not([hidden])) #findBtn,
+#outlineBtn[aria-expanded="true"],
+#quick[aria-expanded="true"],
+body:has(#commands:popover-open) #menuBtn {
+  background: var(--tint);
+  color: var(--fg);
+  font-weight: 550;
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+#tree [aria-current],
+#symbols [aria-current] {
+  box-shadow: inset 2px 0 var(--accent);
+}
+#tools button[aria-pressed="true"],
+main:has(#bar:not([hidden])) #findBtn,
+#outlineBtn[aria-expanded="true"],
+#quick[aria-expanded="true"],
+body:has(#commands:popover-open) #menuBtn {
+  color: var(--accent);
+}
+:is(.bar, .section, footer, .rail, header)
+  [data-icon]:enabled:hover:not(#shareBtn),
+.tab button:enabled:hover,
+footer button:enabled:hover {
+  color: var(--accent);
+  background: var(--tint);
+}
+.tab button:last-child:enabled:hover {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+}
 #tabs {
   background: var(--soft);
   overflow: auto;
   min-height: 44px;
   gap: 0;
-  scrollbar-width: thin;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
   flex: none;
 }
 .tab {
@@ -516,7 +637,7 @@ summary {
 .tab button:last-child {
   font-size: 16px;
   color: var(--muted);
-  padding: 1px 6px;
+  padding: 5px;
 }
 .bar {
   padding: 4px 12px;
@@ -687,7 +808,8 @@ aside {
 }
 #symbols button:after {
   content: attr(data-number);
-  float: right;
+  flex: none;
+  margin-left: auto;
   font: 11px/18px var(--mono);
   color: var(--muted);
 }
@@ -727,6 +849,12 @@ aside[inert] {
   color: var(--accent);
 }
 @media (min-width: 721px) {
+  #files {
+    width: var(--sidebar-width);
+  }
+  .noFiles #files {
+    transform: translateX(-100%);
+  }
   .reviewing {
     --bottom: 0px;
   }
@@ -760,17 +888,23 @@ main[aria-busy="true"]::before {
 #commands {
   position: fixed;
   inset: calc(var(--top) + var(--pan) + 6px) auto auto
-    clamp(12px, var(--anchor), calc(100vw - 352px));
-  width: min(340px, 94vw);
+    clamp(12px, var(--anchor), calc(100vw - 392px));
+  width: min(380px, 94vw);
   margin: 0;
-  padding: 0 6px 6px;
+  padding: 0 8px 8px;
+  max-height: min(
+    610px,
+    calc(var(--screen) - var(--top) - var(--bottom) - 14px)
+  );
+  overflow: hidden;
+  transform-origin: top center;
   color: var(--fg);
   background: var(--soft);
   border: 1px solid var(--edge);
   border-radius: 13px;
   box-shadow: 0 14px 40px #0003;
   opacity: 0;
-  transform: translateY(-6px);
+  transform: translateY(-6px) scale(0.985);
   transition:
     opacity 0.15s,
     transform 0.18s var(--ease),
@@ -778,13 +912,15 @@ main[aria-busy="true"]::before {
     overlay 0.18s allow-discrete;
 }
 #commands:popover-open {
+  display: flex;
+  flex-direction: column;
   opacity: 1;
   transform: none;
 }
 @starting-style {
   #commands:popover-open {
     opacity: 0;
-    transform: translateY(-6px);
+    transform: translateY(-6px) scale(0.985);
   }
 }
 #commands .section {
@@ -828,7 +964,9 @@ main[aria-busy="true"]::before {
   cursor: pointer;
 }
 #commandList {
-  max-height: calc(var(--screen) - var(--top) - var(--bottom) - 138px);
+  min-height: 0;
+  padding-block: 4px;
+  scroll-padding: 4px;
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -839,10 +977,17 @@ main[aria-busy="true"]::before {
   white-space: normal;
   padding-inline: 11px;
 }
-#commandList button:has(svg) + button:not(:has(svg)) {
-  margin-top: 6px;
-  border-top: 1px solid var(--edge);
-  border-radius: 0;
+#commandQuery {
+  width: calc(100% - 12px);
+  margin: 0 6px 5px;
+  flex: none;
+  border-radius: 8px;
+}
+#commandEmpty {
+  padding: 5px 12px;
+}
+#commandList button {
+  gap: 11px;
 }
 #commandList button svg {
   color: var(--muted);
@@ -851,9 +996,25 @@ main[aria-busy="true"]::before {
   flex: none;
   white-space: nowrap;
 }
-body:has(#commands:popover-open) #menuBtn {
+#commandList button:is(:hover, :focus-visible):enabled,
+#commands:has(#commandQuery:focus:not(:placeholder-shown))
+  #commandList:not(:hover)
+  button:nth-child(1 of :enabled:not([hidden])) {
+  background: var(--tint);
   color: var(--accent);
-  background: var(--selected);
+}
+#commandList button:is(:hover, :focus-visible) svg {
+  color: inherit;
+}
+#themeField {
+  flex: none;
+}
+.compactDialogs #commands .section,
+.compactDialogs.keyboardOpen #commands #themeField {
+  display: none;
+}
+.compactDialogs #commands {
+  padding-top: 8px;
 }
 @media (pointer: coarse) {
   input,
@@ -868,7 +1029,7 @@ body:has(#commands:popover-open) #menuBtn {
 @media (max-width: 1000px) {
   body {
     --right: 0px;
-    --left: 233px;
+    --sidebar-width: clamp(236px, 30vw, 268px);
   }
   #outline {
     position: fixed;
@@ -887,6 +1048,20 @@ body:has(#commands:popover-open) #menuBtn {
   }
   #quick {
     width: 24vw;
+  }
+}
+@media (max-width: 1080px) {
+  #quick kbd {
+    display: none;
+  }
+}
+@media (min-width: 721px) and (max-width: 820px) {
+  #quick {
+    font-size: 0;
+    gap: 0;
+    width: 38px;
+    padding-inline: 8px;
+    justify-content: center;
   }
 }
 @media (max-width: 720px) {
@@ -914,8 +1089,12 @@ body:has(#commands:popover-open) #menuBtn {
   #commands {
     inset: auto 8px calc(var(--keyboard) + var(--bottom) + 8px);
     width: auto;
+    transform-origin: bottom center;
     max-width: 440px;
     margin-left: auto;
+  }
+  .compactDialogs.keyboardOpen #commands {
+    max-height: calc(var(--screen) - var(--bottom) - 16px);
   }
   #themeSelect,
   #commandList button {
@@ -940,7 +1119,7 @@ body:has(#commands:popover-open) #menuBtn {
     height: 21px;
   }
   .rail button[aria-pressed="true"] {
-    background: none;
+    box-shadow: inset 0 2px var(--accent);
     color: var(--accent);
   }
   .logo svg {
@@ -1016,8 +1195,9 @@ body:has(#commands:popover-open) #menuBtn {
     min-height: 42px;
     font-size: 14px;
   }
-  #tree {
-    scrollbar-gutter: auto;
+  #tree :is(button, summary),
+  #symbols button {
+    min-height: 42px;
   }
   input,
   textarea {

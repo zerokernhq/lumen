@@ -7,7 +7,7 @@
   <a href="https://github.com/zerokernhq/lumen/actions/workflows/ci.yml"><img src="https://github.com/zerokernhq/lumen/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
   <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26"><img src="https://img.shields.io/badge/Blood-0.0.26-d65d52" alt="Blood 0.0.26"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-383b42" alt="MIT license"></a>
-  <a href="#benchmarks"><img src="https://img.shields.io/badge/Linux_x64-2.43_MB-ffcf68" alt="Linux x64 executable size 2.43 MB"></a>
+  <a href="#benchmarks"><img src="https://img.shields.io/badge/Linux_x64-2.46_MB-ffcf68" alt="Linux x64 executable size 2.46 MB"></a>
   <img src="https://img.shields.io/badge/Linux_%C2%B7_macOS_%C2%B7_Windows-383b42" alt="Linux, macOS and Windows">
 </p>
 
@@ -62,10 +62,11 @@ Lumen opens your browser on `127.0.0.1:7878` or the next free port. Use `--no-op
 
 ## Read and review
 
-- **Navigate** with `Ctrl/⌘ P` for files and `Ctrl/⌘ K` for commands. On phones, use **Menu**. Pin recent projects and choose from 14 themes.
+- **Navigate** with `Ctrl/⌘ P` for files and `Ctrl/⌘ K` to search commands. Use `Alt ←` / `Alt →` for file history and `Alt [` / `Alt ]` for tabs. On phones, open **Menu**.
 - **Preview** Markdown with offline Mermaid diagrams, images, CSV and TSV files.
 - **Review** public GitHub, GitLab.com, Codeberg and Bitbucket Cloud links or import a patch. Open just the diff by default, or create a detached worktree in a trusted clone.
-- **Annotate** a diff line or press `Alt N` in source. Notes stay in your browser. Use `F8` and `Shift F8` to move between open notes.
+- **Select code** by dragging, clicking a line number then Shift-clicking another, or tapping two line numbers on a phone. Choose **Copy** or **Note** (`Alt N`).
+- **Annotate** source or diff lines. Notes stay in your browser. Use `F8` and `Shift F8` to move between open notes.
 - **Inspect Git** with `lumen . --git` in a trusted checkout. Compare branches, browse history or review unpushed commits against the local tracking reference.
 
 <details>
@@ -99,6 +100,8 @@ GitHub receives inline comments. GitLab receives one grouped note identifying th
 <summary>Editing, local commits and agent suggestions</summary>
 
 `--edit` allows any local client to write files. Add `--git` to stage changes and review the staged snapshot before committing. Local commits are unsigned, skip hooks and require a repository identity. Use Git directly if your workflow requires hooks or signing.
+
+Open **Notes → Connect a coding agent** to copy the launch command for your platform.
 
 ```sh
 LUMEN_CODEX="$(command -v codex)" lumen . --edit --agent=codex
@@ -138,7 +141,7 @@ Time from browser navigation to the first visible line, excluding server startup
 | OpenVSCode Server 1.109.5                                           |                                                             2,812 ms |      4,811 ms |
 | code-server 4.151.0                                                 |                                                             3,840 ms |      5,211 ms |
 
-The stripped Linux x64 build is 2,432,896 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
+The stripped Linux x64 build is 2,460,992 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
 
 <details>
 <summary>More results and methodology</summary>

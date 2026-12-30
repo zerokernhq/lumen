@@ -231,3 +231,19 @@ p {
     transition: none;
   }
 }
+.row button[aria-pressed="true"],
+.row.chosen,
+.row button:enabled:hover,
+.row a:hover,
+header a:hover {
+  background: var(--tint);
+}
+.row.chosen,
+.row button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none;
+  }
+}
