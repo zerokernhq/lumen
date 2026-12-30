@@ -6,6 +6,7 @@ pub struct Launch {
     git: bool = false,
     edit: bool = false,
     pull: str = "",
+    checkout: bool = false,
     public_review: bool = false,
     agent: str = "",
     browser: bool = false,
@@ -30,6 +31,11 @@ pub fn launch_options() -> Option<Launch> needs { std.sys.Env, std.sys.Stdio } {
             options.browser = arg == "--open"
         } else if (arg == "--agent=codex" || arg == "--agent=claude") && options.agent.is_empty() {
             options.agent = arg[8..arg.len()].clone()
+        } else if arg.starts_with("--checkout=") && options.pull.is_empty() {
+            let url = arg[11..arg.len()]
+            if !(url.starts_with("https://github.com/") || url.starts_with("https://gitlab.com/")) || pull_endpoint(url).is_none() { return .None }
+            options.checkout = true
+            options.pull = url.clone()
         } else if (arg.starts_with("--pr=") || arg.starts_with("--mr=")) && options.pull.is_empty() && arg.len() > 5 {
             options.pull = arg[5..arg.len()].clone()
         } else if !arg.starts_with("-") && !has_target && !arg.is_empty() {
@@ -58,6 +64,7 @@ pub fn launch_options() -> Option<Launch> needs { std.sys.Env, std.sys.Stdio } {
         } else { return .None }
     }
     if !options.pull.is_empty() {
+        if options.checkout && options.target.is_empty() { options.target = "." }
         if options.workbench || (options.target.is_empty() && (options.git || options.edit)) { return .None }
     } else if options.target.is_empty() { options.workbench = true }
     if auto_open && !positional_port { options.browser = std.sys.Stdio.is_tty(1) }

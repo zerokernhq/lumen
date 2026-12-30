@@ -1,0 +1,100 @@
+namespace lumen
+
+pub struct Checkout { root: str, title: str, patch: str }
+
+@derive(std.Json)
+priv struct PullTip { sha: str }
+
+@derive(std.Json)
+priv struct PullMetadata { title: str, head: PullTip, base: PullTip }
+
+@derive(std.Json)
+priv struct MergeRefs { head_sha: str, base_sha: str }
+
+@derive(std.Json)
+priv struct MergeMetadata { title: str, diff_refs: MergeRefs }
+
+priv struct ReviewTips { title: str, head: str, base: str }
+
+priv fn review_tips(url: str) -> Option<ReviewTips> needs { std.sys.Process, std.sys.Env } {
+    let .Ok(cmd) = review_command(url, true) else { return .None }
+    let .Ok(answer) = try std.sys.run_bytes(cmd, 1048576) else { return .None }
+    if answer.timed_out || answer.truncated || answer.status != .Code(0) { return .None }
+    let .Ok(text) = try std.text.from_utf8(answer.stdout) else { return .None }
+    if url.starts_with("https://github.com/") {
+        let .Ok(pr) = try std.json.decode<PullMetadata>(text) else { return .None }
+        return .Some(ReviewTips { title: pr.title, head: pr.head.sha, base: pr.base.sha })
+    }
+    let .Ok(mr) = try std.json.decode<MergeMetadata>(text) else { return .None }
+    .Some(ReviewTips { title: mr.title, head: mr.diff_refs.head_sha, base: mr.diff_refs.base_sha })
+}
+
+priv fn matching_clone(root: str, url: str) -> bool needs { std.sys.Process, std.sys.Env } {
+    let .Ok(config) = run_git(root, ["remote", "get-url", "origin"]) else { return false }
+    let link = config.trim()
+    let remote = std.text.strip_suffix(link, ".git") ?? link.clone()
+    let repo = url.split(if url.starts_with("https://github.com/") { "/pull/" } else { "/-/merge_requests/" })[0]
+    if remote == repo { return true }
+    let host = repo[8..repo.len()]
+    let slash = host.find("/") ?? 0
+    remote == "git@${host[0..slash]}:${host[slash + 1..host.len()]}" || remote == "ssh://git@$host"
+}
+
+priv fn has_revision(root: str, sha: str) -> bool needs { std.sys.Process, std.sys.Env } {
+    let .Ok(id) = run_git(root, ["rev-parse", "--verify", "${sha}^{commit}"]) else { return false }
+    id.trim() == sha
+}
+
+priv fn fetch_review(root: str, tips: ReviewTips) -> bool needs { std.sys.Process, std.sys.Env } {
+    if has_revision(root, tips.head) && has_revision(root, tips.base) { return true }
+    let windows = std.os.target() is .Windows
+    let path = std.sys.Env.var("LUMEN_GIT") ?? if windows { "C:/Program Files/Git/cmd/git.exe" } else { "/usr/bin/git" }
+    if !std.path.is_abs_in(std.path.host_flavor(), path) { return false }
+    let cmd = std.sys.command(path)
+    cmd.cwd = root.clone()
+    let null_file = if windows { "NUL" } else { "/dev/null" }
+    cmd.args = ["-c", "core.hooksPath=$null_file", "-c", "protocol.allow=never",
+        "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always",
+        "fetch", "--no-recurse-submodules", "--no-write-fetch-head", "--no-tags",
+        "--no-auto-maintenance", "--refmap=", "origin", tips.head.clone(), tips.base.clone()]
+    cmd.timeout_ns = 60_000_000_000
+    let .Ok(result) = try std.sys.run_bytes(cmd, 65536) else { return false }
+    !result.timed_out && result.status == .Code(0) && has_revision(root, tips.head) && has_revision(root, tips.base)
+}
+
+priv fn clean_review(path: str, head: str, common: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let .Ok(dir) = try open_root(path) else { return false }
+    defer std.os.DirFd.close_quiet(move dir)
+    if checkout_error(path).is_some() { return false }
+    let .Ok(parent) = run_git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]) else { return false }
+    if parent.trim() != common { return false }
+    let .Ok(id) = run_git(path, ["rev-parse", "--verify", "HEAD"]) else { return false }
+    if id.trim() != head || run_git(path, ["symbolic-ref", "--quiet", "HEAD"]).is_ok() { return false }
+    let .Ok(status) = run_git(path, ["status", "--porcelain", "--untracked-files=all", "--ignored"]) else { return false }
+    status.is_empty()
+}
+
+// Check out the same immutable pair used to compute the diff. Never reset a
+// cached worktree, even if a different user modified it between review sessions.
+pub fn prepare_checkout(root: str, url: str) -> Result<Checkout, str> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if checkout_error(root).is_some() || !matching_clone(root, url) {
+        return .Err("Start in a trusted clone whose origin matches the review URL.")
+    }
+    let .Some(tips) = review_tips(url) else { return .Err("Cannot read review metadata. Check gh or glab authentication.") }
+    if !full_id(tips.base) || !full_id(tips.head) { return .Err("Invalid review revisions.") }
+    if !fetch_review(root, tips) { return .Err("Cannot fetch the review revisions from origin.") }
+    let range = "${tips.base}...${tips.head}"
+    let .Ok(diff) = git_limited(root, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", range, "--"], 4194304, 15_000_000_000) else { return .Err("Cannot read review diff.") }
+    if diff.status != .Code(0) || diff.truncated || diff.timed_out { return .Err("Cannot read review diff. Check history and the 4 MiB limit.") }
+    let .Ok(patch) = try std.text.from_utf8(diff.stdout) else { return .Err("Review requires a UTF-8 patch.") }
+    let .Ok(dir) = run_git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]) else { return .Err("Cannot locate Git metadata.") }
+    let common = dir.trim()
+    if !std.path.is_abs_in(std.path.host_flavor(), common) { return .Err("Git directory is unavailable.") }
+    let path = "$common/lumen-${tips.head}"
+    if (try std.sys.Fs.stat(path)).is_err() {
+        let added = git_limited(root, ["worktree", "add", "--detach", "--", path.clone(), tips.head.clone()], 65536, 60_000_000_000)
+        if !(added is .Ok(output) && output.status == .Code(0) && !output.timed_out) { return .Err("Cannot create a detached review worktree.") }
+    }
+    if !clean_review(path, tips.head, common) { return .Err("Cannot open a clean review worktree at $path. Check git worktree list. Existing edits were preserved.") }
+    .Ok(Checkout { root: move path, title: tips.title, patch: move patch })
+}

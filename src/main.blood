@@ -227,7 +227,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
             return 0
         }
         if first == "--help" || first == "-h" {
-            std.sys.Stdio.write_out("Usage: lumen [directory | file[:line[:column]] | PR_URL] [port] [--git] [--edit] [--agent=codex|claude] [--pr=URL | --mr=URL]\nRead-only local browser on 127.0.0.1, default port 7878. --port 0 picks a free port.\nNo target or --workbench opens the project picker. Files open in their Git checkout, working directory or containing folder.\nAn interactive terminal launches a browser. Override with --open or --no-open. Use --version to show the version.\nUse --git only with a trusted checkout and Git executable (LUMEN_GIT can specify an absolute path).\n--edit allows any local client to change visible files, and stage or commit with --git. Use only on a trusted machine with backed-up files.\n--agent=codex or --agent=claude requires --edit and a trusted absolute LUMEN_CODEX or LUMEN_CLAUDE executable path. Any local client can send a file excerpt and comment to the provider at your expense.\n--pr=https://github.com/OWNER/REPO/pull/NUMBER fetches one patch with gh (LUMEN_GH sets its path).\n--mr=https://gitlab.com/GROUP/PROJECT/-/merge_requests/NUMBER uses glab (LUMEN_GLAB sets its path).\nPublic reviews also accept https://codeberg.org/OWNER/REPO/pulls/NUMBER and https://bitbucket.org/WORKSPACE/REPO/pull-requests/NUMBER.\nThe selected title and patch will be readable by local users.\nlumen --ask DIRECTORY NOTES.json sends exported notes to Codex in read-only mode. Set LUMEN_CODEX to the executable path. Use only with a trusted workspace and notes you can share with your model provider. Notes appear in process arguments.\nCtrl+K opens commands. Ctrl+P finds files. Ctrl+Shift+F searches the workspace.\nVisible UTF-8 files up to 16 MiB. Dot paths skipped. Git ignore files are not applied.\nOnly share a directory whose contents you trust all local users to read.\n")?
+            std.sys.Stdio.write_out("Usage: lumen [directory | file[:line[:column]] | PR_URL] [port] [--git] [--edit] [--agent=codex|claude] [--pr=URL | --mr=URL]\nRead-only local browser on 127.0.0.1, default port 7878. --port 0 picks a free port.\nNo target or --workbench opens the project picker. Files open in their Git checkout, working directory or containing folder.\nAn interactive terminal launches a browser. Override with --open or --no-open. Use --version to show the version.\nUse --git only with a trusted checkout and Git executable (LUMEN_GIT can specify an absolute path).\n--edit allows any local client to change visible files, and stage or commit with --git. Use only on a trusted machine with backed-up files.\n--agent=codex or --agent=claude requires --edit and a trusted absolute LUMEN_CODEX or LUMEN_CLAUDE executable path. Any local client can send a file excerpt and comment to the provider at your expense.\n--checkout=URL opens a GitHub PR or GitLab MR in a detached worktree of a trusted local clone. Uses gh or glab and Git.\\n--pr=https://github.com/OWNER/REPO/pull/NUMBER fetches one patch with gh (LUMEN_GH sets its path).\n--mr=https://gitlab.com/GROUP/PROJECT/-/merge_requests/NUMBER uses glab (LUMEN_GLAB sets its path).\nPublic reviews also accept https://codeberg.org/OWNER/REPO/pulls/NUMBER and https://bitbucket.org/WORKSPACE/REPO/pull-requests/NUMBER.\nThe selected title and patch will be readable by local users.\nlumen --ask DIRECTORY NOTES.json sends exported notes to Codex in read-only mode. Set LUMEN_CODEX to the executable path. Use only with a trusted workspace and notes you can share with your model provider. Notes appear in process arguments.\nCtrl+K opens commands. Ctrl+P finds files. Ctrl+Shift+F searches the workspace.\nVisible UTF-8 files up to 16 MiB. Dot paths skipped. Git ignore files are not applied.\nOnly share a directory whose contents you trust all local users to read.\n")?
             return 0
         }
         if first == "--ask" {
@@ -238,7 +238,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
             std.sys.Stdio.eprintln("Invalid arguments. Run lumen --help for usage.")
             return 2
         }
-        let .Some((root, query)) = resolve_target(options.target) else {
+        let .Some((target, query)) = resolve_target(options.target) else {
             std.sys.Stdio.eprintln("Choose a local directory or a visible source file.")
             return 2
         }
@@ -257,6 +257,16 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
             std.sys.Stdio.eprintln("Safe editing unsupported on this platform. Start without --edit for read-only access.")
             return 2
         }
+        let review = if options.checkout {
+            match prepare_checkout(target, pull) {
+                .Ok(value) => value,
+                .Err(reason) => {
+                    std.sys.Stdio.eprintln(reason)
+                    return 2
+                }
+            }
+        } else { Checkout { root: target, title: "", patch: "" } }
+        let root = review.root
         let fd = open_root(root)?
         defer std.os.DirFd.close_quiet(move fd)
         let info = root_info(fd)?
@@ -264,7 +274,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
             std.sys.Stdio.eprintln("Cannot verify workspace identity")
             return 2
         }
-        let patch = if options.public_review || pull.is_empty() { "" } else {
+        let patch = if options.checkout { review.patch } else if options.public_review || pull.is_empty() { "" } else {
             let fetch = pull_patch(pull)
             match move fetch {
                 .Ok(data) => data,
@@ -274,7 +284,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
                 }
             }
         }
-        let title = if options.public_review || pull.is_empty() { "" } else { pull_title(pull) }
+        let title = if options.checkout { review.title } else if options.public_review || pull.is_empty() { "" } else { pull_title(pull) }
         let jobs = std.sync.Channel.new<Job>(1)
         defer jobs.release()
         let pending = std.sync.Shared.new_mutex<Pending>(start_pending())

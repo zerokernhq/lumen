@@ -51,7 +51,7 @@ pub fn pull_endpoint(url: str) -> Option<str> {
     .Some("repos/${parts[0]}/${parts[1]}/pulls/$number")
 }
 
-priv fn review_command(url: str, metadata: bool) -> Result<std.sys.Command, str> needs { std.sys.Env } {
+pub fn review_command(url: str, metadata: bool) -> Result<std.sys.Command, str> needs { std.sys.Env } {
     let .Some(endpoint) = pull_endpoint(url) else { return .Err("Expected a GitHub, GitLab.com, Codeberg or Bitbucket Cloud review URL") }
     let gitlab = url.starts_with("https://gitlab.com/")
     let setting = if gitlab { "LUMEN_GLAB" } else { "LUMEN_GH" }
