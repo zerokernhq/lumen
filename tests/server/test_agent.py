@@ -131,7 +131,13 @@ Path({str(self.log)!r}).write_text(json.dumps([sys.argv[1:], sys.stdin.read(), o
         self.suggest(400, line=101)
         self.suggest(400, comment=" ")
         self.suggest(400, comment="x" * 5000)
+        turn = dict(summary="fixed", replacement="updated", followup="try again")
+        self.suggest(400, history=[turn] * 5)
+        self.suggest(400, history=[turn | {"followup": " "}])
+        self.suggest(400, history=[turn | {"followup": "a" * 2049}])
+        self.suggest(400, history=[turn | {"replacement": "b" * 1025}])
         self.source.write_text("new")
+        self.suggest(409, history=[turn])
         self.suggest(409)
         self.assertFalse(self.log.exists())
 

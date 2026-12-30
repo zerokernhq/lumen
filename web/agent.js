@@ -109,6 +109,67 @@ async function suggestFix(note) {
     refreshFix(task);
   }
 }
+function refineFix(task, close) {
+  const { note, provider, change, stamp } = task;
+  const body = modal("Refine with " + provider);
+  const area = element("textarea", "");
+  area.placeholder = "What should change?";
+  area.setAttribute("aria-label", "Follow-up");
+  const hint = element(
+    "p",
+    "Sends your line note, file path, local excerpt and up to four rounds of feedback with suggestion previews to " +
+      provider +
+      ". Follow-ups stay out of saved notes.",
+    "agentHint",
+  );
+  const send = button("Send follow-up", async () => {
+    const followup = area.value.trim();
+    if (!followup || new Blob([followup]).size > 2048) {
+      area.setCustomValidity("Enter a follow-up of up to 2 KiB.");
+      area.reportValidity();
+      return;
+    }
+    const replacement =
+      new Blob([change.after]).size <= 1024
+        ? change.after
+        : [...change.after.slice(0, 480)].slice(0, 240).join("") +
+          "… [truncated]";
+    const history = [
+      ...(task.history || []).slice(-3),
+      { summary: change.summary, replacement, followup },
+    ];
+    const next = (proposal = {
+      note,
+      provider,
+      stamp,
+      history,
+      previous: task,
+    });
+    close(false);
+    reviewFix(next);
+    try {
+      await sendFix(next, await editableText(note.path, stamp));
+    } catch (error) {
+      next.error = error.message;
+      refreshFix(next);
+    }
+  });
+  send.className = "action";
+  area.oninput = () => area.setCustomValidity("");
+  area.onkeydown = (e) => {
+    if (!e.isComposing && (e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      send.click();
+    }
+  };
+  body.append(
+    area,
+    button("Cancel", () => $("dialog").close()),
+    send,
+    hint,
+  );
+  area.focus();
+}
 async function sendFix(task, source) {
   if (proposal !== task) return;
   const { note, provider } = task;
@@ -135,6 +196,7 @@ async function sendFix(task, source) {
       line: note.line,
       comment: note.text,
       revision: source.stamp,
+      history: task.history,
     });
     while (response.status === 202) {
       const { token } = await response.json();
@@ -157,6 +219,7 @@ async function sendFix(task, source) {
     task.removed = result.removed;
     task.patch = result.patch;
     task.change = change;
+    delete task.previous;
   } catch (error) {
     task.error = error.message;
   }
@@ -179,8 +242,15 @@ function reviewFix(task) {
   if (task.error) {
     const error = element("p", task.error);
     error.setAttribute("role", "alert");
+    panel.append(error);
+    if (task.previous)
+      panel.append(
+        button("Back to fix", () => {
+          proposal = task.previous;
+          reviewFix(proposal);
+        }),
+      );
     panel.append(
-      error,
       button("Back to note", () => {
         proposal = undefined;
         editNote(note);
@@ -233,6 +303,12 @@ function showFixView(task) {
   );
   summary.prepend(glyph("caret-right", 15));
   context.append(summary, element("p", note.text));
+  for (const turn of task.history || []) {
+    context.append(
+      element("p", provider + " · " + turn.summary),
+      element("p", "You · " + turn.followup),
+    );
+  }
   const diff = element("div", "");
   diff.id = "fixDiff";
   diff.tabIndex = 0;
@@ -244,6 +320,7 @@ function showFixView(task) {
       : "Includes your comment and file path",
   );
   const cancel = button(change ? "Discard fix" : "Cancel", () => close(true));
+  const refine = button("Refine", () => refineFix(task, close));
   const confirm = button(
     change ? "Apply fix" : "Send to " + provider,
     async () => {
@@ -252,7 +329,11 @@ function showFixView(task) {
         reviewFixPending();
         return;
       }
-      confirm.disabled = cancel.disabled = back.disabled = true;
+      confirm.disabled =
+        cancel.disabled =
+        refine.disabled =
+        back.disabled =
+          true;
       try {
         const res = await saveText(note.path, task.stamp, task.body);
         if (!res.ok)
@@ -288,7 +369,9 @@ function showFixView(task) {
   }
   confirm.className = "action";
   if (change) confirm.prepend(glyph("check", 16));
-  controls.append(hint, cancel, confirm);
+  controls.append(hint, cancel);
+  if (change) controls.append(refine);
+  controls.append(confirm);
   page.append(top, context, diff, controls);
   function close(clear) {
     if (back.disabled) return;

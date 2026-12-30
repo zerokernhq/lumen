@@ -42,6 +42,7 @@ data=json.loads(sys.stdin.read().splitlines()[-1])
 with open(${JSON.stringify(log)},"a") as f: print(json.dumps(data),file=f)
 if 'slow' in data['comment']: time.sleep(1)
 if 'malformed' in data['comment']: print('invalid')
+elif data.get('history'): print(json.dumps({'before':'let count = 1;','after':'const count = 2;','summary':'Revised the value'}))
 elif 'large' in data['comment']: print(json.dumps({'before':'let count = 1;','after':'x;\\n'*100000+'end();','summary':'Replace one with 100001 lines'}))
 else: print(json.dumps({'before':'let count = 1;','after':'const count = 1;','summary':'Use <img src=x> as literal text'}))
 `,
@@ -173,6 +174,52 @@ else: print(json.dumps({'before':'let count = 1;','after':'const count = 1;','su
             );
           },
         );
+        await t.test(
+          "refine twice without writing or persisting follow-ups",
+          async () => {
+            fs.writeFileSync(file, original);
+            await open(address);
+            await write("use const");
+            await button("Use current line").click();
+            await button("Ask Codex").click();
+            const turns = ["also change the value", "please check <img src=x>"];
+            for (const message of turns) {
+              await button("Refine").click();
+              await page.fill("#dialog textarea", message);
+              await button("Send follow-up").click();
+              await button("Apply fix").waitFor();
+            }
+            const last = calls().at(-1);
+            assert.equal(last.comment, "use const");
+            assert.equal(last.line, 2);
+            assert.deepEqual(
+              last.history.map((t) => t.followup),
+              turns,
+            );
+            assert.equal(last.history[0].replacement, "const count = 1;");
+            assert.equal(last.history[1].replacement, "const count = 2;");
+            await page.locator("#fixView summary").click();
+            await page.getByText(turns[1], { exact: false }).waitFor();
+            assert.equal(await page.locator("#fixView img").count(), 0);
+            assert.ok(
+              !(
+                await page.evaluate(() => JSON.stringify(localStorage))
+              ).includes(turns[0]),
+            );
+            assert.equal(fs.readFileSync(file, "utf8"), original);
+            const prior = calls().length;
+            fs.writeFileSync(file, original + "// stale");
+            await button("Refine").click();
+            await page.fill("#dialog textarea", "one more");
+            await button("Send follow-up").click();
+            await page
+              .locator(".fix [role=alert]")
+              .filter({ hasText: "Source changed" })
+              .waitFor();
+            assert.equal(calls().length, prior);
+            await page.keyboard.press("Escape");
+          },
+        );
       },
       ["--edit", "--agent=codex"],
     );
@@ -207,15 +254,19 @@ else: print(json.dumps({'before':'let count = 1;','after':'const count = 1;','su
             await button("Send to Claude").waitFor();
             assert.equal(calls().length, prior);
             await button("Send to Claude").click();
+            await button("Refine").click();
+            await page.fill("#dialog textarea", "change to 2");
+            await button("Send follow-up").click();
             await button("Apply fix").click();
             await page
               .locator(".reviewNote")
               .filter({ hasText: "Resolved" })
               .waitFor();
-            assert.equal(calls().length, prior + 1);
+            assert.equal(calls().length, prior + 2);
+            assert.equal(calls().at(-1).comment, "patch fix");
             assert.equal(
               fs.readFileSync(file, "utf8"),
-              original.replace("let", "const"),
+              original.replace("let count = 1", "const count = 2"),
             );
           },
           ["--edit", "--agent=claude"],
@@ -282,6 +333,8 @@ else: print(json.dumps({'before':'let count = 1;','after':'const count = 1;','su
                 await phone.evaluate(() => document.activeElement.textContent),
                 "Back",
               );
+              await phone.getByRole("button", { name: "Refine" }).tap();
+              await phone.getByRole("button", { name: "Cancel" }).tap();
               await phone.getByRole("button", { name: "Discard fix" }).tap();
               assert.equal(fs.readFileSync(file, "utf8"), original);
             } finally {

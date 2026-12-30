@@ -1673,6 +1673,7 @@ main:has(#viewer[hidden]) #tools button:not(#previewBtn) {
   align-self: center;
 }
 #fixView p {
+  overflow-wrap: anywhere;
   margin: 6px 30px;
   white-space: pre-wrap;
 }
@@ -1700,6 +1701,8 @@ main:has(#viewer[hidden]) #tools button:not(#previewBtn) {
   }
   .fixControls button {
     flex: 1;
+    min-width: 0;
+    padding-inline: 4px;
     min-height: 44px;
   }
   #fixView .ld-pages {
