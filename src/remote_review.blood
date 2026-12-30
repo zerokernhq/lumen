@@ -4,7 +4,10 @@ namespace lumen
 priv struct HeadRef { sha: str }
 
 @derive(std.Json)
-priv struct GithubPull { state: str, head: HeadRef, base: HeadRef }
+priv struct TargetRef { sha: str, ref: str }
+
+@derive(std.Json)
+priv struct GithubPull { state: str, head: HeadRef, base: TargetRef }
 
 @derive(std.Json)
 priv struct GitlabMerge { state: str, sha: str, target_branch: str }
@@ -12,7 +15,7 @@ priv struct GitlabMerge { state: str, sha: str, target_branch: str }
 @derive(std.Json)
 priv struct DraftLine {
     path: str, line: u64, text: str, patch: str,
-    removed: Option<bool>, resolved: Option<bool>
+    removed: Option<bool>, resolved: Option<bool>, head: Option<str>
 }
 
 @derive(std.Json)
@@ -36,6 +39,12 @@ priv struct GithubResult { merged: bool }
 @derive(std.Json)
 priv struct GitlabResult { state: str }
 
+@derive(std.Json)
+priv struct ReviewReceipt { state: str, commit_id: str, id: u64 }
+
+@derive(Copy, std.Json)
+priv struct GitlabNoteReceipt { id: u64 }
+
 priv struct Publication { path: str, payload: str }
 
 priv fn review_head(is_lab: bool, raw: str) -> Option<(str, str)> {
@@ -45,8 +54,8 @@ priv fn review_head(is_lab: bool, raw: str) -> Option<(str, str)> {
         return .Some((mr.sha, mr.target_branch))
     }
     let .Ok(pr) = try std.json.decode<GithubPull>(raw) else { return .None }
-    if pr.state != "open" || !full_id(pr.head.sha) || !full_id(pr.base.sha) { return .None }
-    .Some((pr.head.sha, pr.base.sha))
+    if pr.state != "open" || !full_id(pr.head.sha) || !full_id(pr.base.sha) || !valid_ref(pr.base.ref) { return .None }
+    .Some((pr.head.sha, "${pr.base.ref} (${pr.base.sha})"))
 }
 
 priv fn notes_payload(file: str, url: str, sha: str, request: bool, is_lab: bool) -> Option<Publication> needs { std.sys.Fs } {
@@ -56,8 +65,8 @@ priv fn notes_payload(file: str, url: str, sha: str, request: bool, is_lab: bool
     let comments: Vec<InlineComment> = []
     let body = ""
     for note in notes {
-        if note.patch != url || !allowed(note.path) || note.line == 0 || note.text.trim().is_empty() || note.text.contains("\0") { return .None }
         if note.resolved ?? false { continue }
+        if (note.head ?? "") != sha || note.patch != url || !allowed(note.path) || note.line == 0 || note.text.trim().is_empty() || note.text.contains("\0") { return .None }
         let side = if note.removed ?? false { "LEFT" } else { "RIGHT" }
         if is_lab {
             // Quote every line. A draft starting with a GitLab quick action
@@ -107,6 +116,20 @@ priv fn merged(is_lab: bool, response: str) -> bool {
     pr.merged
 }
 
+priv fn published(is_lab: bool, action: str, sha: str, response: str) -> bool {
+    if is_lab {
+        let .Ok(receipt) = try std.json.decode<GitlabNoteReceipt>(response) else { return false }
+        return receipt.id != 0
+    }
+    let .Ok(receipt) = try std.json.decode<ReviewReceipt>(response) else { return false }
+    let expected = match action {
+        "--approve" => "APPROVED"
+        "--request-changes" => "CHANGES_REQUESTED"
+        _ => "COMMENTED"
+    }
+    receipt.id != 0 && receipt.commit_id == sha && receipt.state == expected
+}
+
 // Reuse the host-pinned, credential-scoped CLI. Pass the review via a
 // private scratch file so note text never appears in process arguments.
 pub fn remote_review(request: RemoteAction) -> u8
@@ -128,7 +151,7 @@ pub fn remote_review(request: RemoteAction) -> u8
         return 2
     }
     let .Some(plan) = publication(action, is_lab, target, sha, request.arg) else {
-        std.sys.Stdio.eprintln("Use Export review for this exact URL. Include open notes and keep the export under 64 KiB.")
+        std.sys.Stdio.eprintln("Use Export review for this exact URL. Every open note must match the current head. Keep the export under 64 KiB.")
         return 2
     }
     let decision = remote_confirm("$action $target\nHead $sha\nBase $base\n${plan.payload}", request.confirm)?
@@ -148,6 +171,10 @@ pub fn remote_review(request: RemoteAction) -> u8
     cmd.timeout_ns = 30_000_000_000
     let .Some(response) = remote_output(cmd) else {
         std.sys.Stdio.eprintln("Could not confirm publication. Check the remote review before retrying.")
+        return 1
+    }
+    if !merging && !published(is_lab, action, sha, response) {
+        std.sys.Stdio.eprintln("Unexpected response. Verify the review on the provider before retrying.")
         return 1
     }
     if merging && !merged(is_lab, response) {

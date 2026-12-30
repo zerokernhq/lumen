@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import shutil
 import tempfile
 import time
 import unittest
@@ -80,6 +81,22 @@ class Intelligence(unittest.TestCase):
             finally:
                 conn.close()
         self.fail("no reply")
+
+    @unittest.skipUnless(shutil.which("blood"), "requires the Blood SDK")
+    def test_blood_definition_with_agent_mode(self):
+        (self.root / "src").mkdir()
+        (self.root / "package.blood").write_text('Package { name: "demo", entry: "demo.main" }\n')
+        text = "namespace demo\nfn inc(n: i32) -> i32 { n + 1 }\npub fn main() -> i32 { inc(1) }\n"
+        (self.root / "src/demo.blood").write_text(text)
+        self.start("--lsp", "--edit", "--agent=custom", LUMEN_AGENT=str(BINARY))
+        _, headers = self.request("/api/file?path=src/demo.blood")
+        self.payload.update(path="src/demo.blood", line=2, character=24,
+                            revision=headers["X-Revision"])
+        result = self.query("definition")["result"]
+        if isinstance(result, list):
+            result = result[0]
+        self.assertTrue(result["uri"].endswith("/src/demo.blood"))
+        self.assertEqual(result["range"]["start"]["line"], 1)
 
     @unittest.skipUnless(os.environ.get("TEST_CLANGD"), "optional clangd integration")
     def test_native_clangd(self):

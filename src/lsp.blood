@@ -17,6 +17,7 @@ pub struct SymbolJob { root: str, query: SymbolQuery, text: str, language: str, 
 priv fn server_for(path: str) -> (str, str) {
     let ext = (std.path.extension(path) ?? "").ascii_lower_str()
     match ext {
+        "blood" => ("blood", "blood")
         "c" => ("clangd", "c")
         "cpp" | "cc" | "cxx" | "h" | "hpp" => ("clangd", "cpp")
         "go" => ("gopls", "go")
@@ -102,6 +103,7 @@ priv fn language_command(program: str, directory: str) -> std.sys.Command needs 
     cmd.cwd = directory.clone()
     let binary = program.ascii_lower_str().replace("\\", "/").replace(".exe", "")
     if binary.ends_with("/typescript-language-server") || binary.ends_with("/pyright-langserver") { cmd.args = ["--stdio"] }
+    if binary.ends_with("/blood") { cmd.args = ["lsp", "--stdio"] }
     if binary.ends_with("/solargraph") { cmd.args = ["stdio"] }
     if binary.ends_with("/omnisharp") { cmd.args = ["--languageserver"] }
     let env: Vec<str> = []

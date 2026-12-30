@@ -70,6 +70,7 @@ pub fn launch_options() -> Option<Launch> needs { std.sys.Env, std.sys.Stdio } {
         } else { return .None }
     }
     if !options.pull.is_empty() {
+        if options.checkout && options.lsp { return .None }
         if options.checkout && options.target.is_empty() { options.target = "." }
         if options.workbench || (options.target.is_empty() && (options.git || options.edit || options.lsp)) { return .None }
     } else if options.target.is_empty() { options.workbench = true }

@@ -107,19 +107,23 @@ pub fn review_command(url: str, metadata: bool) -> Result<std.sys.Command, str> 
 }
 
 @derive(std.Json)
-priv struct ReviewMetadata { title: str }
+priv struct ReviewCommit { sha: str }
+
+@derive(std.Json)
+priv struct ReviewMetadata { title: str, head: Option<ReviewCommit>, sha: Option<str> }
 
 // Title lookup is optional. Never forward the rest of the metadata or a CLI
 // diagnostic to the local viewer, even when the diff itself was accessible.
-pub fn pull_title(url: str) -> str needs { std.sys.Process, std.sys.Env } {
-    if browser_review(url) { return "" }
-    let .Ok(cmd) = review_command(url, true) else { return "" }
-    let .Ok(answer) = try std.sys.run_bytes(cmd, 1048576) else { return "" }
-    if answer.timed_out || answer.truncated || answer.status != .Code(0) { return "" }
-    let .Ok(text) = try std.text.from_utf8(answer.stdout) else { return "" }
-    let .Ok(data) = try std.json.decode<ReviewMetadata>(text) else { return "" }
-    if data.title.contains("\0") { return "" }
-    data.title
+pub fn pull_details(url: str) -> (str, str) needs { std.sys.Process, std.sys.Env } {
+    if browser_review(url) { return ("", "") }
+    let .Ok(cmd) = review_command(url, true) else { return ("", "") }
+    let .Ok(answer) = try std.sys.run_bytes(cmd, 1048576) else { return ("", "") }
+    if answer.timed_out || answer.truncated || answer.status != .Code(0) { return ("", "") }
+    let .Ok(text) = try std.text.from_utf8(answer.stdout) else { return ("", "") }
+    let .Ok(data) = try std.json.decode<ReviewMetadata>(text) else { return ("", "") }
+    if data.title.contains("\0") { return ("", "") }
+    let head = if data.head is .Some(tip) { tip.sha.clone() } else { data.sha ?? "" }
+    (data.title, if full_id(head) { move head } else { "" })
 }
 
 pub fn pull_patch(url: str) -> Result<str, str> needs { std.sys.Process, std.sys.Env } {

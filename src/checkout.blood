@@ -1,6 +1,6 @@
 namespace lumen
 
-pub struct Checkout { root: str, title: str, patch: str }
+pub struct Checkout { root: str, title: str, patch: str, head: str }
 
 @derive(std.Json)
 priv struct PullTip { sha: str }
@@ -30,7 +30,7 @@ priv fn review_tips(url: str) -> Option<ReviewTips> needs { std.sys.Process, std
 }
 
 priv fn matching_clone(root: str, url: str) -> bool needs { std.sys.Process, std.sys.Env } {
-    let .Ok(config) = run_git(root, ["remote", "get-url", "origin"]) else { return false }
+    let .Some(config) = network_git(root, ["remote", "get-url", "--all", "origin"]) else { return false }
     let link = config.trim()
     let remote = std.text.strip_suffix(link, ".git") ?? link.clone()
     let repo = url.split(if url.starts_with("https://github.com/") { "/pull/" } else { "/-/merge_requests/" })[0]
@@ -49,7 +49,7 @@ priv fn fetch_review(root: str, tips: ReviewTips) -> bool needs { std.sys.Proces
     if has_revision(root, tips.head) && has_revision(root, tips.base) { return true }
     let windows = std.os.target() is .Windows
     let null_file = if windows { "NUL" } else { "/dev/null" }
-    let fetched = network_git(root, ["-c", "core.hooksPath=$null_file", "-c", "protocol.allow=never",
+    let fetched = trusted_fetch(root, ["-c", "core.hooksPath=$null_file", "-c", "protocol.allow=never",
         "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always",
         "fetch", "--no-recurse-submodules", "--no-write-fetch-head", "--no-tags",
         "--no-auto-maintenance", "--refmap=", "origin", tips.head.clone(), tips.base.clone()])
@@ -90,5 +90,5 @@ pub fn prepare_checkout(root: str, url: str) -> Result<Checkout, str> needs { st
         if !(added is .Ok(output) && output.status == .Code(0) && !output.timed_out) { return .Err("Cannot create a detached review worktree.") }
     }
     if !clean_review(path, tips.head, common) { return .Err("Cannot open a clean review worktree at $path. Check git worktree list. Existing edits were preserved.") }
-    .Ok(Checkout { root: move path, title: tips.title, patch: move patch })
+    .Ok(Checkout { root: move path, title: tips.title, patch: move patch, head: tips.head })
 }

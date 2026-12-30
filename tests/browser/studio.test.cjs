@@ -244,6 +244,7 @@ test("work in a trusted local repository", async (t) => {
                 "\n@@ -1 +1 @@\n-old\n+new\n",
             )
             .join("");
+          let sha = "1".repeat(40);
           const seen = [];
           const title =
             "Handle deeply nested projects with " + "長い名前".repeat(50);
@@ -255,7 +256,7 @@ test("work in a trusted local repository", async (t) => {
               contentType: "text/plain",
               body: r.request().url().endsWith("/raw_diffs")
                 ? patch
-                : JSON.stringify({ title }),
+                : JSON.stringify({ title, sha }),
             });
           });
           const launch = async () => {
@@ -283,6 +284,13 @@ test("work in a trusted local repository", async (t) => {
           await p.fill("#dialog textarea", "Removal needs a test");
           await btn("Save note").click();
           await p.locator(".ld-del .annotated").waitFor();
+          const exportReview = p.waitForEvent("download");
+          await btn("Export review").click();
+          const [note] = JSON.parse(
+            fs.readFileSync(await (await exportReview).path(), "utf8"),
+          );
+          assert.equal(note.head, sha);
+          assert.ok(note.fingerprint);
           await open();
           await launch();
           await p.getByText("1 of 2 reviewed").waitFor();
@@ -293,6 +301,12 @@ test("work in a trusted local repository", async (t) => {
             .waitFor();
           await btn("Close review").click();
           await p.locator("#rows code").first().waitFor();
+          sha = "2".repeat(40);
+          await open();
+          await launch();
+          await p.getByText(/Notes for earlier versions/).waitFor();
+          assert.equal(await btn("Export review").count(), 0);
+          await btn("Close review").click();
         },
       );
       await t.test(

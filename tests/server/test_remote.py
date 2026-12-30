@@ -48,7 +48,7 @@ root = pathlib.Path(__file__).parent
 assert args[:2] == ['api','--hostname']
 if args[4]=='GET':
     head=(root/'head').read_text()
-    print(json.dumps(dict(head=dict(sha=head),base=dict(sha='b'*40),state='open') if args[2]=='github.com' else
+    print(json.dumps(dict(head=dict(sha=head),base=dict(sha='b'*40, ref='other' if (root/'retarget').exists() else 'main'),state='open') if args[2]=='github.com' else
                      dict(sha=head,state='opened',target_branch='main')))
 else:
     assert '--input' in args
@@ -59,7 +59,21 @@ else:
     if (root/'error').exists():
         print('secret-diagnostic', file=sys.stderr)
         sys.exit(1)
-    print(json.dumps(dict(merged=not (root/'declined').exists(), state='merged')))
+    payload=json.loads(data.read_text())
+    if (root/'empty').exists():
+        print('null')
+    elif args[4]=='PUT':
+        print(json.dumps(dict(merged=not (root/'declined').exists(), state='merged')))
+    elif args[2]=='github.com':
+        states=dict(APPROVE='APPROVED', COMMENT='COMMENTED', REQUEST_CHANGES='CHANGES_REQUESTED')
+        receipt=dict(id=3, state=states[payload['event']], commit_id=payload['commit_id'])
+        if (root/'wrong-state').exists():
+            receipt['state']='PENDING'
+        if (root/'wrong-head').exists():
+            receipt['commit_id']='b'*40
+        print(json.dumps(receipt))
+    else:
+        print(json.dumps(dict(id=1, approved_by=[dict(user=dict(id=2))])))
 """)
         self.fake.chmod(0o700)
         self.env.update(LUMEN_GH=str(self.fake), LUMEN_GLAB=str(self.fake))
@@ -87,13 +101,17 @@ else:
                 self.assertIs(data["squash"], True)
             self.calls.unlink()
         token = self.preview("--merge", PR)
+        (self.root / "retarget").touch()
+        self.call("--merge", PR, token, ok=False)
+        self.assertFalse(self.calls.exists())
+        (self.root / "retarget").unlink()
         (self.root / "declined").touch()
         self.call("--merge", PR, token, ok=False)
 
     def test_scoped_review_and_preview_content(self):
         self.fake_forge()
         notes = self.root / "lumen-notes.json"
-        draft = dict(path="app.rs", line=3, text="untrusted @draft", patch=PR, removed=True)
+        draft = dict(path="app.rs", line=3, text="untrusted @draft", patch=PR, removed=True, head=HEAD)
         notes.write_text(json.dumps([draft]))
         token = self.preview("--comment", PR, notes)
         self.call("--comment", MR, notes, ok=False)
@@ -116,6 +134,33 @@ else:
         self.assertIn("untrusted @draft", review["body"])
         (self.root / "error").touch()
         self.call("--approve", PR, self.preview("--approve", PR), ok=False)
+
+    def test_notes_require_reviewed_head_and_ignore_resolved(self):
+        self.fake_forge()
+        notes = self.root / "lumen-notes.json"
+        for url in [PR, MR]:
+            draft = dict(path="entry.js", line=1, text="check", patch=url)
+            current = dict(draft, head=HEAD)
+            for invalid in [draft, dict(draft, head="f"*40), dict(draft, head=HEAD[:7])]:
+                notes.write_text(json.dumps([current, invalid]))
+                self.call("--comment", url, notes, ok=False)
+            notes.write_text(json.dumps([current, dict(draft, resolved=True)]))
+            token = self.preview("--comment", url, notes)
+            self.head.write_text("c"*40)
+            self.call("--comment", url, notes, token, ok=False)
+            self.head.write_text(HEAD)
+            self.assertFalse(self.calls.exists())
+
+    def test_unconfirmed_provider_response(self):
+        self.fake_forge()
+        (self.root / "empty").touch()
+        for url in [PR, MR]:
+            self.call("--approve", url, self.preview("--approve", url), ok=False)
+        (self.root / "empty").unlink()
+        for marker in ["wrong-state", "wrong-head"]:
+            (self.root / marker).touch()
+            self.call("--approve", PR, self.preview("--approve", PR), ok=False)
+            (self.root / marker).unlink()
 
     def test_invalid_destinations(self):
         for args in [("--merge", PR+"?x"), ("--merge", PR.replace("github.com", "not-github.com")),

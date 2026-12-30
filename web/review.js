@@ -442,12 +442,12 @@ async function openInitialReview() {
   ) {
     return openReviewURL(pullURL);
   }
-  return openPatch(pullURL, readPatch, readReviewTitle());
+  return openPatch(pullURL, readPatch, readReviewDetails());
 }
 $("pullBtn").onclick = () =>
   openInitialReview().catch((error) => notify(error.message));
 
-async function openPatch(label, readPatch, titleRequest, localCommit) {
+async function openPatch(label, readPatch, detailsRequest, localCommit) {
   const token = (gitRequest = {}),
     selected = request;
   inspection++;
@@ -468,12 +468,16 @@ async function openPatch(label, readPatch, titleRequest, localCommit) {
     ]);
     if (mode !== "gitBtn" || gitRequest !== token || selected !== request)
       return;
-    const key =
-      workspace +
-      ":review:" +
-      label +
-      ":" +
-      Array.from(new Uint8Array(fingerprint)).join("-");
+    const digest = Array.from(new Uint8Array(fingerprint)).join("-");
+    const key = workspace + ":review:" + label + ":" + digest;
+    let head = "";
+    function belongs(note) {
+      return (
+        note.patch === label &&
+        (note.fingerprint ?? "") === digest &&
+        (!head || note.head === head)
+      );
+    }
     const saved = fingerprint ? read(key, {}) : {};
     const checked = new Set(saved.checked || []);
     let active = saved.active || 0;
@@ -526,7 +530,7 @@ async function openPatch(label, readPatch, titleRequest, localCommit) {
       return node;
     };
     const headline = $("reviewHead");
-    const hosted = !!titleRequest;
+    const hosted = !!detailsRequest;
     const location = hosted ? new URL(label) : null;
     const gitlab = location?.hostname === "gitlab.com";
     const provider =
@@ -585,7 +589,18 @@ async function openPatch(label, readPatch, titleRequest, localCommit) {
       repo.hidden = true;
       link.append(repo, element("b", ref), glyph("arrow-square-out", 13));
       meta.append(link);
-      titleRequest.then((value) => {
+      detailsRequest.then((details) => {
+        const value = details?.title;
+        const sha = gitlab
+          ? details?.sha
+          : (details?.head?.sha ?? details?.sha);
+        if (
+          typeof sha === "string" &&
+          /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)
+        ) {
+          head = sha;
+          if (headline.contains(title)) refreshReview?.();
+        }
         if (typeof value === "string" && value.trim()) {
           title.textContent = value;
           repo.hidden = false;
@@ -630,13 +645,21 @@ async function openPatch(label, readPatch, titleRequest, localCommit) {
     };
     const aside = $("reviewAside");
     function discussion() {
-      const currentNotes = notes.filter((n) => n.patch === label);
+      const currentNotes = notes.filter(belongs);
       const heading = element("div", "", "section");
       heading.append(
         element("h2", "Review notes"),
         element("span", String(currentNotes.length)),
       );
       aside.replaceChildren(heading);
+      if (notes.some((note) => note.patch === label && !belongs(note))) {
+        aside.append(
+          element(
+            "p",
+            "Notes for earlier versions are still available in Notes.",
+          ),
+        );
+      }
       if (!currentNotes.length)
         aside.append(
           element(
@@ -683,7 +706,7 @@ async function openPatch(label, readPatch, titleRequest, localCommit) {
           button("Review in terminal", () =>
             terminalActions(
               label,
-              currentNotes.some((n) => !n.resolved),
+              !!head && currentNotes.some((n) => !n.resolved),
             ),
           ),
         );
@@ -707,7 +730,7 @@ async function openPatch(label, readPatch, titleRequest, localCommit) {
       const existing = (line, removed) =>
         notes.find(
           (n) =>
-            n.patch === label &&
+            belongs(n) &&
             n.path === path &&
             n.line === line &&
             !!n.removed === removed,
@@ -719,6 +742,8 @@ async function openPatch(label, readPatch, titleRequest, localCommit) {
             line,
             text: "",
             patch: label,
+            fingerprint: digest,
+            head,
             removed,
           },
           context,
@@ -935,9 +960,5 @@ async function openReviewURL(value, signal, onReady) {
     return false;
   onReady?.();
   if (mode !== "gitBtn") await side("gitBtn", true);
-  return !!(await openPatch(
-    url,
-    () => text,
-    details.then((data) => data?.title),
-  ));
+  return !!(await openPatch(url, () => text, details));
 }

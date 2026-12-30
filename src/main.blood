@@ -146,7 +146,7 @@ priv fn project_response(root: Root, workspace: str, req: http.Request, mode: Pr
     }
 }
 
-priv layer Reader(root: Root, host: str, access: str, workspace: str, git: bool, edit: bool, pull: str, patch: str, review_title: str, agent: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>, symbols: std.sync.Channel<SymbolJob>, status: std.sync.Shared<std.sync.Mutex<SymbolState>>, lsp: bool, review_only: bool, public_review: bool, workbench: bool): http.App needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } {
+priv layer Reader(root: Root, host: str, access: str, workspace: str, git: bool, edit: bool, pull: str, patch: str, review_title: str, review_head: str, agent: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>, symbols: std.sync.Channel<SymbolJob>, status: std.sync.Shared<std.sync.Mutex<SymbolState>>, lsp: bool, review_only: bool, public_review: bool, workbench: bool): http.App needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, "/api/files", 1)?
@@ -205,7 +205,7 @@ priv layer Reader(root: Root, host: str, access: str, workspace: str, git: bool,
             14 => http.Response.ok(actions_js()).with_content_type("text/javascript; charset=utf-8")
             15 => http.Response.ok(review_js()).with_content_type("text/javascript; charset=utf-8")
             17 => if pull.is_empty() { http.Response.status(404) } else { http.Response.ok(patch.clone()) }
-            18 => if pull.is_empty() { http.Response.status(404) } else { http.Response.ok(review_title.clone()) }
+            18 => if pull.is_empty() { http.Response.status(404) } else { http.Response.ok(review_title.clone()).with_header("X-Review-Head", review_head) }
             19 => public_diff(req)
             22 => http.Response.ok(projects_js()).with_content_type("text/javascript; charset=utf-8")
             24 => {
@@ -266,7 +266,11 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         let agent = options.agent
         let pull = options.pull
         let review_only = !pull.is_empty() && options.target.is_empty()
-        if !query.is_empty() && (!pull.is_empty() || options.workbench) { return 2 }
+        if !query.is_empty() && (!pull.is_empty() || options.workbench || !options.share.is_empty()) { return 2 }
+        if !agent.is_empty() && !valid_agent_model(std.sys.Env.var("LUMEN_MODEL") ?? "") {
+            std.sys.Stdio.eprintln("Invalid LUMEN_MODEL. Use a model ID up to 128 characters.")
+            return 2
+        }
         let program = agent_program(agent)
         if !agent.is_empty() && (!edit || program.is_empty()) {
             std.sys.Stdio.eprintln("--agent requires --edit and an absolute path to the trusted executable in LUMEN_CODEX, LUMEN_CLAUDE or LUMEN_AGENT")
@@ -284,7 +288,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
                     return 2
                 }
             }
-        } else { Checkout { root: target, title: "", patch: "" } }
+        } else { Checkout { root: target, title: "", patch: "", head: "" } }
         let root = review.root
         let fd = open_root(root)?
         defer std.os.DirFd.close_quiet(move fd)
@@ -303,7 +307,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
                 }
             }
         }
-        let title = if options.checkout { review.title } else if options.public_review || pull.is_empty() { "" } else { pull_title(pull) }
+        let (title, review_head) = if options.checkout { (review.title, review.head) } else if options.public_review || pull.is_empty() { ("", "") } else { pull_details(pull) }
         let jobs = std.sync.Channel.new<Job>(1)
         defer jobs.release()
         let pending = std.sync.Shared.new_mutex<Pending>(start_pending())
@@ -328,7 +332,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         let fragment = if access.is_empty() { "" } else { "#access=$access" }
         let url = "http://$host/$query$fragment"
         std.sys.Stdio.write_out("$url\n")?
-        provide { Reader(directory, host, access, workspace, git, edit, pull, patch, title, agent, jobs, pending, symbols, status, options.lsp, review_only, options.public_review, options.workbench) } {
+        provide { Reader(directory, host, access, workspace, git, edit, pull, patch, title, review_head, agent, jobs, pending, symbols, status, options.lsp, review_only, options.public_review, options.workbench) } {
             if options.browser && browser_command(url) is .Some(command) {
                 scope {
                     let opener = fork { open_browser(command) }

@@ -3,6 +3,14 @@ namespace lumen
 // Confirmed operations on trusted checkouts intentionally use user Git
 // configuration, hooks and credentials. Reader queries stay isolated.
 pub fn network_git(root: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    git_process(root, args, std.sys.Env.var("GIT_ALLOW_PROTOCOL") ?? "https:ssh:file")
+}
+
+pub fn trusted_fetch(root: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    git_process(root, args, "https:ssh")
+}
+
+priv fn git_process(root: str, args: Vec<str>, protocols: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
     let windows = std.os.target() is .Windows
     let binary = std.sys.Env.var("LUMEN_GIT") ?? if windows { "C:/Program Files/Git/cmd/git.exe" } else { "/usr/bin/git" }
     if !std.path.is_abs_in(std.path.host_flavor(), binary) { return .None }
@@ -10,7 +18,6 @@ pub fn network_git(root: str, args: Vec<str>) -> Option<str> needs { std.sys.Pro
     cmd.cwd = root.clone()
     cmd.args = ["--git-dir=.git", "--work-tree=.", "--no-pager", "-c", "color.ui=false"]
     for arg in args { cmd.args.push(arg.clone()) }
-    let protocols = std.sys.Env.var("GIT_ALLOW_PROTOCOL") ?? "https:ssh:file"
     let env: Vec<str> = [
         "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_EDITOR=false",
         "GIT_ALLOW_PROTOCOL=$protocols"

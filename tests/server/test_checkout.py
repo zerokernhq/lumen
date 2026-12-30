@@ -73,7 +73,9 @@ class Checkout(unittest.TestCase):
                 self.assertEqual(json.loads(get("api/files")), ["source.txt"])
                 self.assertEqual(get("api/file?path=source.txt"), "reviewed\n")
                 self.assertIn("+reviewed", get("api/pull"))
-                self.assertEqual(get("api/review-title"), "Updated review")
+                with urlopen(addr + "api/review-title", timeout=5) as response:
+                    self.assertEqual(response.headers.get("X-Review-Head"), self.head)
+                    self.assertEqual(response.read(), b"Updated review")
                 self.assertNotIn("unsaved", get("api/pull"))
                 self.assertEqual(self.git("branch", "--show-current"), "main")
                 self.assertEqual(self.source.read_text(), "unsaved\n")
@@ -93,6 +95,16 @@ class Checkout(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"worktree", result.stderr)
         self.assertEqual((tree / "source.txt").read_text(), "private edits")
+
+    def test_rejects_project_execution_and_remote_rewrites(self):
+        result = subprocess.run([*self.command(URL), "--lsp"], env=self.env,
+                                capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        config = self.root.parent / "global-config"
+        config.write_text('[url "file:///unknown/"]\n    insteadOf = git@github.com:\n')
+        result = subprocess.run(self.command(URL), env=self.env | {"GIT_CONFIG_GLOBAL": str(config)},
+                                capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
 
     def test_gitlab_nested_namespace(self):
         self.git("remote", "set-url", "origin", "https://gitlab.com/example/team/tools")

@@ -22,6 +22,14 @@ class SharedReader(unittest.TestCase):
                                        capture_output=True, timeout=4)
                     self.assertEqual(p.returncode, 2)
 
+    def test_file_argument_cannot_share_siblings(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root, "one.txt")
+            target.write_text("hello")
+            result = subprocess.run([BINARY, target, "--share=127.0.0.1", "--port=0", "--no-open"],
+                                    capture_output=True, timeout=4)
+            self.assertEqual(result.returncode, 2)
+
     def test_session_key_protects_all_files_including_initial_html(self):
         with tempfile.TemporaryDirectory() as root:
             Path(root, "note.txt").write_text("sample content")

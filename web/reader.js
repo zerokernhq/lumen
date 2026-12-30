@@ -1934,14 +1934,18 @@ async function readPatch() {
   if (!response.ok) throw Error("Review unavailable");
   return response.text();
 }
-async function readReviewTitle() {
+async function readReviewDetails() {
   try {
     const response = await localAPI("/api/review-title");
-    if (response.ok) return await response.text();
+    if (response.ok)
+      return {
+        title: await response.text(),
+        sha: response.headers.get("X-Review-Head"),
+      };
   } catch {
     // A missing title must not prevent reviewing the patch.
   }
-  return "";
+  return null;
 }
 async function openDefaultFile() {
   const path =
