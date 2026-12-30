@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://github.com/zerokernhq/lumen/actions/workflows/ci.yml"><img src="https://github.com/zerokernhq/lumen/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
   <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26"><img src="https://img.shields.io/badge/Blood-0.0.26-d65d52" alt="Blood 0.0.26"></a>
-  <a href="#benchmarks"><img src="https://img.shields.io/badge/Linux_x64-2.41_MB-ffcf68" alt="Linux x64 executable size 2.41 MB"></a>
+  <a href="#benchmarks"><img src="https://img.shields.io/badge/Linux_x64-2.42_MB-ffcf68" alt="Linux x64 executable size 2.42 MB"></a>
   <img src="https://img.shields.io/badge/Linux_%C2%B7_macOS_%C2%B7_Windows-383b42" alt="Linux, macOS and Windows">
 </p>
 
@@ -14,7 +14,21 @@
 
 ## Quick start
 
-Download the artifact for your platform from a [successful build](https://github.com/zerokernhq/lumen/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess) and unzip it. On Linux and macOS, run `chmod +x lumen` once. On Windows, use `.\lumen.exe`.
+Download the [latest signed release](https://github.com/zerokernhq/lumen/releases/latest) for Linux x64, macOS arm64 or Windows x64. Verify the ZIP before extracting it. On Linux and macOS, run `chmod +x lumen` once. On Windows, use `.\lumen.exe`.
+
+<details>
+<summary>Verify a download with OpenSSH</summary>
+
+Download the ZIP and its matching `.sig` file. From a trusted checkout of this repository, run the following in a shell with OpenSSH signing support, replacing the ZIP path for your platform.
+
+```sh
+file=~/Downloads/lumen-linux-x86_64.zip
+ssh-keygen -Y verify -f keys/allowed_signers -I lumen -n lumen-release -s "$file.sig" < "$file"
+```
+
+Check for a good signature from `SHA256:tTwz9+/SbuDHHGCrBjlc1PRFxL1jIxSadNsoo517vLM`. Stop if verification fails. The Lumen signature covers the download. macOS notarization and Windows Authenticode are separate and are not included.
+
+</details>
 
 ```sh
 ./lumen                       # Pick a project or paste a review link
@@ -47,7 +61,7 @@ To read from a phone on a trusted network or VPN, run `./lumen . --share=192.168
 <details>
 <summary>Checkouts, publishing and Git operations</summary>
 
-Use `--pr=URL` or `--mr=URL` for a private patch with `gh` or `glab`. Run `./lumen . --checkout=URL` in a trusted clone whose origin matches the GitHub PR or GitLab.com MR. Lumen fetches missing revisions and reuses a clean detached worktree for that commit. Existing edits are preserved. Use `git worktree list` and `git worktree remove PATH` when finished.
+Use `--pr=URL` or `--mr=URL` for a private patch with `gh` or `glab`. Run `./lumen . --checkout=URL` in a trusted clone whose origin matches the GitHub PR or GitLab.com MR. Lumen checks for revision changes during hosted diff downloads. For checkouts, it fetches missing revisions and reuses a clean detached worktree for that commit. Existing edits are preserved. Use `git worktree list` and `git worktree remove PATH` when finished.
 
 The review panel prepares terminal commands. Each command previews the target and prints a confirmation value. Check the preview before repeating the command with that value.
 
@@ -103,7 +117,7 @@ Time from browser navigation to the first visible line, excluding server startup
 | OpenVSCode Server 1.109.5                                           |                                                             2,812 ms |      4,811 ms |
 | code-server 4.151.0                                                 |                                                             3,840 ms |      5,211 ms |
 
-The stripped Linux x64 build is 2,413,504 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
+The stripped Linux x64 build is 2,424,000 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
 
 <details>
 <summary>More results and methodology</summary>
