@@ -1,14 +1,18 @@
 "use strict";
-function snapshot(path, first, last) {
+function snapshot(path, first, block) {
+  const last = first + block.length - 1;
   const list = element("ol", "");
   list.start = first;
   for (let n = first; n <= last; n++) {
-    const item = element("li", lines[n - 1]);
+    const item = element("li", block[n - first]);
     item.id = "L" + n;
     if (n === current + 1) item.className = "active";
     list.append(item);
   }
-  const header = element("header", path + " · Lines " + first + "–" + last);
+  const header = element(
+    "header",
+    base(path) + " · Lines " + first + "–" + last,
+  );
   const title = element("title", base(path) + " · Lumen");
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
   ${title.outerHTML}<style>:root{color-scheme:light dark}body{margin:0;font:14px/1.65 monospace}header{padding:16px;font:600 16px system-ui;overflow-wrap:anywhere;border-bottom:1px solid #8886}ol{margin:0;padding:1em 0 1em ${String(last).length + 2}ch}li{min-height:1.65em;padding:0 10px;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;unicode-bidi:plaintext}li::marker{color:#888}.active,:target{background:#ff92462b;box-shadow:inset 3px 0 #db6632}</style>${header.outerHTML}${list.outerHTML}</html>`;
@@ -20,6 +24,13 @@ function shareSource() {
     return notify("Open source text to share it");
   const path = file,
     link = location.href;
+  const selection = selectedSource;
+  const min = selection?.line ?? 1;
+  const max = selection?.endLine ?? lines.length;
+  // Capture partial lines before focus moves. Gutter selections can span the
+  // entire file, so defer slicing them until the export range is confirmed.
+  const source = selection?.range ? selectedLines() : lines;
+  const origin = selection?.range ? min : 1;
   const body = modal("Share source", "share", "export");
   const copy = button("Copy local line link", async () => {
     try {
@@ -40,14 +51,18 @@ function shareSource() {
     [last, "Last line"],
   ]) {
     input.type = "number";
-    input.min = 1;
-    input.max = lines.length;
+    input.min = min;
+    input.max = max;
     input.setAttribute("aria-label", label);
   }
   const range = element("div", "", "lineRange");
-  first.value = lines.length <= 5000 ? 1 : Math.max(1, current - 49);
-  last.value =
-    lines.length <= 5000 ? lines.length : Math.min(lines.length, current + 51);
+  if (selection || lines.length <= 5000) {
+    first.value = min;
+    last.value = Math.min(max, min + 4999);
+  } else {
+    first.value = Math.max(1, current - 49);
+    last.value = Math.min(lines.length, current + 51);
+  }
   const from = element("label", "First line");
   const to = element("label", "Last line");
   from.append(first);
@@ -67,11 +82,14 @@ function shareSource() {
       !(a <= b) ||
       b - a >= 5000
     ) {
-      error.textContent = "Select between 1 and 5,000 lines from this file.";
+      error.textContent =
+        selection && b - a < 5000
+          ? "Choose lines within your selection (" + min + "–" + max + ")."
+          : "Select between 1 and 5,000 lines from this file.";
       return;
     }
     try {
-      const data = snapshot(path, a, b);
+      const data = snapshot(path, a, source.slice(a - origin, b - origin + 1));
       if (native) {
         if (!navigator.canShare?.({ files: [data] })) throw Error();
         await navigator.share({ files: [data] });
@@ -92,7 +110,10 @@ function shareSource() {
   download.className = "action";
   const local = element("div", "", "localLink");
   local.append(
-    element("p", "Only available on this computer while Lumen is running."),
+    element(
+      "p",
+      "The local link opens the entire file while Lumen is running.",
+    ),
     copy,
   );
   const title = element("h3", base(path));
@@ -104,7 +125,9 @@ function shareSource() {
     range,
     element(
       "p",
-      "Anyone with the HTML file can read these lines. Your notes stay private.",
+      max - min >= 5000
+        ? "Share up to 5,000 lines at a time. Check the range before sharing."
+        : "The HTML includes the file name and selected text. Notes stay private.",
     ),
     error,
     actions,

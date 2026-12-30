@@ -38,7 +38,7 @@ Download the [release ZIP](https://github.com/zerokernhq/lumen/releases/latest) 
 
 The Windows installer adds `%LOCALAPPDATA%\Programs\Lumen` to the user PATH. The Unix installer links `~/.local/bin/lumen` to the version under `~/.local/share/lumen/releases` and updates your shell profile. To run without installing, extract the ZIP and launch `.\lumen.exe` on Windows or run `chmod +x lumen` followed by `./lumen` on Unix.
 
-To verify the release signature independently, download the matching `.sig` file. From a trusted checkout of this repository, run the following in a shell with OpenSSH signing support, replacing the ZIP path for your platform.
+The [public key](keys/allowed_signers) verifies release signatures. To check a download, get the matching `.sig` file. From a trusted checkout of this repository, run the following in a shell with OpenSSH signing support, replacing the ZIP path for your platform.
 
 ```sh
 file=~/Downloads/lumen-linux-x86_64.zip
@@ -67,6 +67,7 @@ Lumen opens your browser on `127.0.0.1:7878` or the next free port. Use `--no-op
 - **Review** public GitHub, GitLab.com, Codeberg and Bitbucket Cloud links or import a patch. Open just the diff by default, or create a detached worktree in a trusted clone.
 - **Select code** by dragging, clicking a line number then Shift-clicking another, or tapping two line numbers on a phone. Choose **Copy** or **Note** (`Alt N`).
 - **Annotate** source or diff lines. Notes stay in your browser. Use `F8` and `Shift F8` to move between open notes.
+- **Share** a selection as offline HTML with up to 5,000 lines per export. Local links open the full file.
 - **Inspect Git** with `lumen . --git` in a trusted checkout. Compare branches, browse history or review unpushed commits against the local tracking reference.
 
 <details>
@@ -149,7 +150,7 @@ Time from browser navigation to the first visible line, excluding server startup
 | OpenVSCode Server 1.109.5                                           |                                                             2,812 ms |      4,811 ms |
 | code-server 4.151.0                                                 |                                                             3,840 ms |      5,211 ms |
 
-The stripped Linux x64 build is 2,460,992 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
+The stripped Linux x64 build is 2,462,912 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
 
 <details>
 <summary>More results and methodology</summary>

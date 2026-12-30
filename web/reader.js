@@ -844,15 +844,16 @@ async function copyText(text, label, success) {
   }
 }
 const copySource = button("Copy", () =>
-  copyText(selectedText(), "Selected code", "Code copied"),
+  copyText(selectedLines().join("\n"), "Selected code", "Code copied"),
 );
 copySource.title = shortcut("Ctrl C");
 sourceActions.append(dismissSelection, selectionLabel, copySource);
 $("tools").prepend(sourceActions);
 $("noteBtn").append(element("span", "Note"));
-$("tools").addEventListener("mousedown", (e) => {
-  if (selectedSource) e.preventDefault();
-});
+for (const target of [$("tools"), $("shareBtn")])
+  target.addEventListener("mousedown", (e) => {
+    if (selectedSource) e.preventDefault();
+  });
 
 function showSelection(next) {
   if (!next && !selectedSource) return;
@@ -908,7 +909,7 @@ document.addEventListener("selectionchange", () => {
 });
 // DOM selections also span gutter buttons and syntax spans. Read the actual
 // source between the two character offsets, including empty and folded lines.
-function selectedText() {
+function selectedLines() {
   const { line, endLine, range } = selectedSource;
   const block = lines.slice(line - 1, endLine);
   if (range) {
@@ -926,11 +927,11 @@ function selectedText() {
       .slice(0, offset(range.endContainer, range.endOffset));
     block[0] = block[0].slice(offset(range.startContainer, range.startOffset));
   }
-  return block.join("\n");
+  return block;
 }
 viewer.addEventListener("copy", (e) => {
   if (!selectedSource || !e.clipboardData) return;
-  e.clipboardData.setData("text/plain", selectedText());
+  e.clipboardData.setData("text/plain", selectedLines().join("\n"));
   e.preventDefault();
 });
 viewer.addEventListener("keydown", (e) => {
@@ -2559,9 +2560,14 @@ for (const id of ["editBtn", "newBtn", "shareBtn"]) {
     try {
       if (!$("reviewHead").hidden && id !== "newBtn")
         return notify("Close the review to work with the source file");
+      const active = request,
+        selection = selectedSource;
       await load("actions");
-      if (id === "shareBtn") shareSource();
-      else await editSource(id === "newBtn");
+      if (id === "shareBtn") {
+        if (active !== request || selection !== selectedSource)
+          return notify("Source or selection changed. Review and share again.");
+        shareSource();
+      } else await editSource(id === "newBtn");
     } catch {
       notify("Unable to open this action. Refresh and try again.");
     }
