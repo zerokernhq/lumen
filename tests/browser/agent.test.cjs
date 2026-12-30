@@ -40,6 +40,11 @@ test(
 import json, sys, time
 data=json.loads(sys.stdin.read().splitlines()[-1])
 with open(${JSON.stringify(log)},"a") as f: print(json.dumps(data),file=f)
+if isinstance(data,list):
+    print(' '*120,flush=True)
+    time.sleep(1)
+    print(json.dumps([{'before':'let count = 1;','after':'const count = 1;','summary':'Update '+note['path']} for note in data]))
+    sys.exit(0)
 if 'slow' in data['comment']: time.sleep(1)
 if 'malformed' in data['comment']: print('invalid')
 elif data.get('history'): print(json.dumps({'before':'let count = 1;','after':'const count = 2;','summary':'Revised the value'}))
@@ -409,6 +414,53 @@ else: print(json.dumps({'before':'let count = 1;','after':'const count = 1;','su
                   "x;\r\n".repeat(100000) + "end();",
                 ),
             );
+          },
+          ["--edit", "--agent=codex"],
+        );
+      },
+    );
+    await t.test(
+      "one streamed batch, separate choices for each file",
+      async () => {
+        const second = path.join(root, "b.js");
+        fs.writeFileSync(file, original);
+        fs.writeFileSync(second, original);
+        await withServer(
+          "./lumen",
+          root,
+          async ({ address }) => {
+            await page.setViewportSize({ width: 360, height: 720 });
+            const count = calls().length;
+            for (const name of ["app.js", "b.js"]) {
+              await page.goto(address + "/?path=" + name + "&line=2");
+              await page.locator("#rows code").first().waitFor();
+              await write("Change " + name);
+              await button("Save note").click();
+            }
+            await page.keyboard.press("Control+Shift+Enter");
+            await button("Send 2 to Codex").waitFor();
+            assert.equal(calls().length, count);
+            await button("Send 2 to Codex").click();
+            await page
+              .locator(".fix [role=status]")
+              .filter({ hasText: "121 B" })
+              .waitFor();
+            await page.getByText("Update app.js").waitFor();
+            assert.equal(
+              await page.evaluate(() => document.body.scrollWidth),
+              360,
+            );
+            assert.equal(calls().length, count + 1);
+            assert.equal(calls().at(-1).length, 2);
+            assert.equal(fs.readFileSync(file, "utf8"), original);
+            await button("Apply fix").click();
+            await page.getByText("Update b.js").waitFor();
+            await button("Discard fix").click();
+            assert.equal(
+              fs.readFileSync(file, "utf8"),
+              original.replace("let", "const"),
+            );
+            assert.equal(fs.readFileSync(second, "utf8"), original);
           },
           ["--edit", "--agent=codex"],
         );

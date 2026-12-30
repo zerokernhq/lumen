@@ -1,0 +1,89 @@
+namespace lumen
+
+// The same authenticated ticket used by polling can subscribe to one live
+// progress stream. Only byte counts leave the worker until validation finishes.
+priv struct Watch { id: Option<http.ConnId>, token: str }
+
+@derive(std.Json, Copy)
+priv struct Progress { bytes: u64, started: bool, done: bool }
+
+priv layer AgentStream(watch: std.sync.Shared<std.sync.Mutex<Watch>>): http.StreamApp needs { http.App } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+    }
+
+    fn check_head(req: http.Request) -> http.HeadVerdict {
+        http.HeadVerdict.for_head(req.head)
+    }
+
+    fn handle(id: http.ConnId, mut req: http.Request, date: [u8], close: bool, mut tx: std.bytes.Bytes) -> http.StreamAction {
+        let mode: http.BodyMode = if req.head.method is .Head { .HeadOnly } else { .Full }
+        let response = http.App.handle(mut req)
+        if response.status == 202 && req.route_id == 20 && (req.header("Accept") ?? "") == "text/event-stream" {
+            let raw = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+            if (try std.json.decode<Ticket>(raw)) is .Ok(ticket) {
+                let subscribed = std.sync.Shared.with_mutex<Watch, bool>(watch, |mut w: Watch| -> bool {
+                    if w.id.is_some() { return false }
+                    w = Watch { id: .Some(id), token: ticket.token.clone() }
+                    true
+                })
+                if subscribed {
+                    return .StartSse { config: http.SseConfig { max_queue_bytes: 8192, heartbeat_ms: 5000 } }
+                }
+            }
+        }
+        http.write_response(mut tx, move response, date, close, mode)
+        .Respond
+    }
+
+    fn on_stream_close(id: http.ConnId, _reason: http.StreamCloseReason) {
+        std.sync.Shared.with_mutex<Watch, ()>(watch, |mut w: Watch| {
+            if w.id == .Some(id) { w.id = .None }
+        })
+    }
+
+    fn on_upgrade_detach(move detached: http.DetachedConn) { let _ = http.DetachedConn.into_raw(move detached) }
+}
+
+pub fn agent_server(listener: std.os.Fd, pending: std.sync.Shared<std.sync.Mutex<Pending>>) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict } {
+    std.sys.Net.set_nonblocking(listener, true)?
+    let watch = std.sync.Shared.new_mutex<Watch>(Watch { id: .None, token: "" })
+    defer std.sync.Shared.release_mutex<Watch>(move watch)
+    provide { AgentStream(watch) } {
+        let router = http.compile_stream_app()?
+        let t = http.SocketTransport { listener: listener.borrow().raw_fd() }
+        let options = http.ServeOptions {}
+        let reactor = http.Reactor.open(options.config, t.listener, options.max_conns)?
+        defer reactor.close_sockets(t)
+        let clock = http.DateCache.new()
+        let previous = ""
+        let finishing = false
+        loop {
+            let wait: Option<u64> = if reactor.stream_count() > 0 { .Some(100) } else { .None }
+            reactor.wait_until(std.sys.Clock.now() / 1_000_000, wait)?
+            let now = clock.now()
+            reactor.dispatch_stream_service_sockets(t, router, now)?
+            if reactor.stream_count() == 0 {
+                previous = ""
+                finishing = false
+                continue
+            }
+            let current = std.sync.Shared.with_mutex<Watch, Watch>(watch, |mut w: Watch| -> Watch { w.clone() })
+            let .Some(id) = current.id else { continue }
+            if finishing {
+                if (reactor.stream_queued(id) ?? 0) == 0 { let _ = reactor.close_stream_sockets(t, id) }
+                continue
+            }
+            let event = std.sync.Shared.with_mutex<Pending, Progress>(pending, |mut p: Pending| -> Progress {
+                if current.token != p.token { return Progress { bytes: 0, started: false, done: true } }
+                Progress { bytes: p.received, started: p.started, done: p.status != 202 }
+            })
+            let data = std.json.encode(event)
+            if data != previous {
+                let _ = reactor.push_sse_sockets(t, id, "", "", data, now.ms)
+                previous = move data
+            }
+            finishing = event.done
+        }
+    }
+}

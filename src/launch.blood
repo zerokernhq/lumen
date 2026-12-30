@@ -30,7 +30,7 @@ pub fn launch_options() -> Option<Launch> needs { std.sys.Env, std.sys.Stdio } {
         else if (arg == "--no-open" || arg == "-no-open" || arg == "--open") && auto_open {
             auto_open = false
             options.browser = arg == "--open"
-        } else if (arg == "--agent=codex" || arg == "--agent=claude") && options.agent.is_empty() {
+        } else if (arg == "--agent=codex" || arg == "--agent=claude" || arg == "--agent=custom") && options.agent.is_empty() {
             options.agent = arg[8..arg.len()].clone()
         } else if arg.starts_with("--share=") && options.share.is_empty() {
             options.share = arg[8..arg.len()].clone()

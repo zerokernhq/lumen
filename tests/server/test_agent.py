@@ -229,3 +229,70 @@ Path({str(self.log)!r}).write_text(json.dumps([sys.argv[1:], sys.stdin.read(), o
             self.fake(bad)
             self.assertNotIn(b"private", self.suggest(502))
         self.assertEqual(self.source.read_bytes(), self.original)
+
+    def test_event_stream_reports_real_progress_not_agent_output(self):
+        self.start("--edit", "--agent=codex")
+        self.fake("import time; print(' '*123, flush=True); time.sleep(0.65); print(json.dumps(" + repr(self.reply) + "))")
+        _, raw = self.request("suggest", 202, json.dumps(self.payload), self.headers)
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/api/suggest", raw, self.headers | {"Accept": "text/event-stream"})
+        response = conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertTrue(response.headers["Content-Type"].startswith("text/event-stream"))
+        events = []
+        for line in response:
+            if line.startswith(b"data:"):
+                events.append(json.loads(line[5:]))
+                if len(events) == 1:
+                    self.request("files")
+        self.assertTrue(any(e["bytes"] == 124 and not e["done"] for e in events))
+        self.assertTrue(events[-1]["done"])
+        self.assertNotIn("updated", str(events))
+        self.assertEqual(json.loads(self.poll(json.loads(raw), 200)), self.reply)
+
+    def test_validated_batch_can_reject_any_stale_or_mismatched_file(self):
+        self.start("--edit", "--agent=codex")
+        other = self.root / "other.py"
+        other.write_bytes(b"a\nb\n")
+        expected = [self.reply, dict(before="b", after="beta", summary="rename")]
+        self.fake("print(json.dumps(" + repr(expected) + "))")
+        revision = self.request("file?path=other.py")[0].headers["X-Revision"]
+        second = dict(path="other.py", line=2, comment="rename", revision=revision)
+        self.poll({"requests": [self.payload, self.payload]}, 400)
+        self.poll({"requests": [self.payload, second | {"revision": "old"}]}, 409)
+        self.assertFalse(self.log.exists())
+        batch = {"requests": [self.payload, second]}
+        self.assertEqual(json.loads(self.poll(batch, 200)), expected)
+        sent = json.loads(self.log.read_text())[1].splitlines()[-1]
+        self.assertEqual([i["path"] for i in json.loads(sent)], ["test.py", "other.py"])
+        self.fake("print(json.dumps(" + repr(expected[::-1]) + "))")
+        self.poll(batch, 502)
+        self.fake("print(json.dumps(" + repr(expected) + "))")
+        _, ticket = self.request("suggest", 202, json.dumps(batch), self.headers)
+        other.write_text("new")
+        self.poll(json.loads(ticket), 409)
+        self.assertEqual(self.source.read_bytes(), self.original)
+
+    def test_custom_adapter_gets_only_its_model_and_token(self):
+        self.env.update(LUMEN_AGENT=str(self.agent), LUMEN_MODEL="team/local-model:latest",
+                        LUMEN_AGENT_TOKEN="example", ANTHROPIC_API_KEY="other", CODEX_API_KEY="other")
+        self.start("--edit", "--agent=custom")
+        self.fake("assert 'CODEX_API_KEY' not in os.environ and 'ANTHROPIC_API_KEY' not in os.environ\n"
+                  "assert os.environ['LUMEN_AGENT_TOKEN']=='example'\n"
+                  "assert os.environ['LUMEN_MODEL']=='team/local-model:latest'\n"
+                  "print(json.dumps(" + repr(self.reply) + "))")
+        self.assertEqual(self.provider, "custom")
+        self.assertEqual(json.loads(self.suggest()), self.reply)
+        self.assertEqual(json.loads(self.log.read_text())[0], [])
+
+    def test_model_is_one_argument_and_rejects_flags(self):
+        result = subprocess.run(["./lumen", self.root, "--edit", "--agent=codex", "--port=0"],
+                                env=self.env | {"LUMEN_MODEL": "--dangerous"}, capture_output=True, timeout=2)
+        self.assertEqual(result.returncode, 2)
+        self.env.update(LUMEN_MODEL="my-model", LUMEN_AGENT_TOKEN="private")
+        self.start("--edit", "--agent=codex")
+        self.fake("assert 'LUMEN_AGENT_TOKEN' not in os.environ\nprint(json.dumps(" + repr(self.reply) + "))")
+        self.suggest()
+        argv = json.loads(self.log.read_text())[0]
+        self.assertEqual(argv[argv.index("--model") + 1], "my-model")

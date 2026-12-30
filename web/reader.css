@@ -1737,3 +1737,22 @@ header strong a {
 header strong a:hover {
   color: var(--accent);
 }
+.batchNote {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  border-bottom: 1px solid var(--edge);
+}
+.batchNote input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.batchNote strong {
+  display: block;
+  margin-bottom: 4px;
+}

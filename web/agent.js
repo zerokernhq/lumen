@@ -142,6 +142,8 @@ function refineFix(task, close) {
       note,
       provider,
       stamp,
+      batch: task.batch,
+      queue: task.queue,
       history,
       previous: task,
     });
@@ -172,54 +174,19 @@ function refineFix(task, close) {
 }
 async function sendFix(task, source) {
   if (proposal !== task) return;
-  const { note, provider } = task;
+  const { note } = task;
   task.send = null;
   task.patch = null;
   if ($("dialog").open && task.panel.isConnected) reviewFix(task);
   try {
-    const headers = {
-      "X-Workspace": workspace,
-      "X-Lumen": "1",
-      "X-Agent": provider.toLowerCase(),
-      "Content-Type": "application/json",
-    };
-    const signal = AbortSignal.timeout(90000);
-    const post = (data) =>
-      localAPI("/api/suggest", {
-        method: "POST",
-        headers,
-        signal,
-        body: JSON.stringify(data),
-      });
-    let response = await post({
+    const change = await requestFix(task, {
       path: note.path,
       line: note.line,
       comment: note.text,
       revision: source.stamp,
       history: task.history,
     });
-    while (response.status === 202) {
-      const { token } = await response.json();
-      if (!token) throw Error("Request expired. Try again.");
-      await new Promise((done) => setTimeout(done, 500));
-      response = await post({ token });
-    }
-    if (!response.ok)
-      throw Error(
-        (await response.text()).slice(0, 300) ||
-          "No fix returned. Check the agent configuration.",
-      );
-    const change = await response.json();
-    const result = replaceLines(source.original, note.line, change);
-    const body = source.bom + result.text.replaceAll("\n", source.eol);
-    if (new Blob([body]).size > 1048576)
-      throw Error("The proposed file exceeds 1 MiB.");
-    task.body = body;
-    task.added = result.added;
-    task.removed = result.removed;
-    task.patch = result.patch;
-    task.change = change;
-    delete task.previous;
+    prepareFix(task, source, change);
   } catch (error) {
     task.error = error.message;
   }
@@ -259,10 +226,11 @@ function reviewFix(task) {
       }),
     );
   } else {
-    const status = element(
+    const status = (task.status = element(
       "p",
-      "Waiting for " + provider + ". Reopen this note to check the result.",
-    );
+      task.progress ||
+        "Waiting for " + provider + ". Reopen this note to check the result.",
+    ));
     status.setAttribute("role", "status");
     panel.append(
       status,
@@ -302,6 +270,13 @@ function showFixView(task) {
     change ? change.summary : "Check the lines you’re sharing with " + provider,
   );
   summary.prepend(glyph("caret-right", 15));
+  if (task.batch)
+    heading.textContent =
+      note.path +
+      " · " +
+      (task.batch.length - task.queue.length) +
+      "/" +
+      task.batch.length;
   context.append(summary, element("p", note.text));
   for (const turn of task.history || []) {
     context.append(
@@ -375,11 +350,12 @@ function showFixView(task) {
   page.append(top, context, diff, controls);
   function close(clear) {
     if (back.disabled) return;
-    if (clear) proposal = undefined;
+    if (clear) proposal = task.queue?.shift();
     page.remove();
     for (const el of background) el.inert = false;
     syncPanels();
     active?.focus({ preventScroll: true });
+    if (clear && proposal) reviewFix(proposal);
     if (mode === "notesBtn") showNotes();
     refreshReview?.();
   }
@@ -398,4 +374,175 @@ function showFixView(task) {
     );
   window.renderDiff(diff, task.patch, note.path);
   back.focus({ preventScroll: true });
+}
+
+async function requestFix(task, payload) {
+  const { provider } = task;
+  const headers = {
+    "X-Workspace": workspace,
+    "X-Lumen": "1",
+    "X-Agent": provider.toLowerCase(),
+    "Content-Type": "application/json",
+  };
+  const signal = AbortSignal.timeout(90000);
+  const post = (data, stream = false) =>
+    localAPI("/api/suggest", {
+      method: "POST",
+      headers: stream ? { ...headers, Accept: "text/event-stream" } : headers,
+      signal,
+      body: JSON.stringify(data),
+    });
+  const body = JSON.stringify(payload);
+  if (new Blob([body]).size > 32768)
+    throw Error("Reduce the combined note size to 32 KiB.");
+  let response = await post(payload);
+  let watch = true;
+  while (response.status === 202) {
+    const { token } = await response.json();
+    if (!token) throw Error("Request expired. Try again.");
+    if (!watch) await new Promise((done) => setTimeout(done, 500));
+    response = await post({ token }, watch);
+    watch = false;
+    if (response.headers.get("Content-Type")?.startsWith("text/event-stream")) {
+      try {
+        const reader = response.body
+          .pipeThrough(new TextDecoderStream())
+          .getReader();
+        let lines = "";
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          lines += value;
+          const frames = lines.split("\n");
+          lines = frames.pop();
+          for (const frame of frames) {
+            if (!frame.startsWith("data:")) continue;
+            const event = JSON.parse(frame.slice(5));
+            task.progress = event.done
+              ? "Checking sources"
+              : event.bytes
+                ? "Receiving suggestion · " + formatCount(event.bytes) + " B"
+                : event.started
+                  ? provider + " is reviewing"
+                  : "Queued";
+            if (task.status) task.status.textContent = task.progress;
+          }
+        }
+      } catch (error) {
+        if (signal.aborted) throw error;
+      }
+      response = await post({ token });
+    }
+  }
+  if (!response.ok)
+    throw Error(
+      (await response.text()).slice(0, 300) ||
+        "No fix returned. Check the agent configuration.",
+    );
+  return response.json();
+}
+function prepareFix(task, source, change) {
+  const { note } = task;
+  const result = replaceLines(source.original, note.line, change);
+  const body = source.bom + result.text.replaceAll("\n", source.eol);
+  if (new Blob([body]).size > 1048576)
+    throw Error("The proposed file exceeds 1 MiB.");
+  task.body = body;
+  task.added = result.added;
+  task.removed = result.removed;
+  task.patch = result.patch;
+  task.change = change;
+  delete task.previous;
+}
+
+function chooseBatch() {
+  const body = modal("Batch fixes");
+  const eligible = notes.filter((n) => !n.patch && !n.resolved && n.revision);
+  if (new Set(eligible.map((n) => n.path)).size < 2) {
+    body.append(
+      element(
+        "p",
+        "Save line notes in two or more source files to start a batch.",
+      ),
+    );
+    return;
+  }
+  const selected = new Map();
+  body.append(
+    element(
+      "p",
+      "Select one note per file, up to eight. Each sends its text, file path and up to 61 local lines to " +
+        agent +
+        ". Review each fix before saving.",
+      "agentHint",
+    ),
+  );
+  const send = button("", () =>
+    sendBatch([...selected.values()].map((entry) => entry.note)),
+  );
+  send.className = "action";
+  const refresh = () => {
+    send.textContent = "Send " + selected.size + " to " + agent;
+    send.disabled = selected.size < 2;
+  };
+  for (const note of eligible) {
+    const label = element("label", "", "batchNote");
+    const check = element("input", "");
+    check.type = "checkbox";
+    check.checked = selected.size < 8 && !selected.has(note.path);
+    const entry = { note, check };
+    if (check.checked) selected.set(note.path, entry);
+    check.onchange = () => {
+      if (!check.checked) selected.delete(note.path);
+      else if (selected.has(note.path) || selected.size < 8) {
+        const old = selected.get(note.path);
+        if (old) old.check.checked = false;
+        selected.set(note.path, entry);
+      } else {
+        check.checked = false;
+        notify("Choose up to eight files.");
+      }
+      refresh();
+    };
+    const description = element("span", note.text);
+    description.prepend(element("strong", note.path + ":" + note.line));
+    label.append(check, description);
+    body.append(label);
+  }
+  refresh();
+  body.append(send);
+}
+async function sendBatch(batch) {
+  if (proposal) return;
+  const queue = [];
+  const task = (proposal = { note: batch[0], provider: agent, batch, queue });
+  reviewFix(task);
+  try {
+    styles("diff");
+    await load("diff");
+    const sources = [];
+    for (const note of batch) {
+      if (!notes.includes(note) || !paths.includes(note.path))
+        throw Error("Open the source to check this note first.");
+      sources.push(await editableText(note.path, note.revision));
+    }
+    const changes = await requestFix(task, {
+      requests: batch.map((n) => ({
+        path: n.path,
+        line: n.line,
+        revision: n.revision,
+        comment: n.text,
+      })),
+    });
+    if (changes.length !== batch.length) throw Error("Incomplete batch.");
+    for (const [i, note] of batch.entries()) {
+      const current = i === 0 ? task : { note, provider: agent, batch, queue };
+      current.stamp = sources[i].stamp;
+      prepareFix(current, sources[i], changes[i]);
+      if (i !== 0) queue.push(current);
+    }
+  } catch (error) {
+    task.error = error.message;
+  }
+  refreshFix(task);
 }

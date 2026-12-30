@@ -1137,12 +1137,23 @@ function go() {
 }
 $("gotoBtn").onclick = $("state").onclick = go;
 let unresolvedOnly = false;
+async function batchNotes() {
+  if (proposal) return reviewFix(proposal);
+  try {
+    await load("actions");
+    if (!proposal && !$("dialog").open) chooseBatch();
+  } catch {
+    notify("Could not load agent tools");
+  }
+}
 function showNotes() {
   results.replaceChildren(
     document.body.classList.contains("reviewing")
       ? element("p", "Select a line number in the diff to add a review note.")
       : button("Add a note", addNote),
   );
+  if (agent && !proposal && notes.some((n) => !n.resolved && !n.patch))
+    results.append(button("Batch fixes", batchNotes));
   if (notes.some((n) => n.resolved)) {
     const toggle = button(
       unresolvedOnly ? "Show all notes" : "Hide resolved",
@@ -1256,6 +1267,8 @@ function updateNote(note, value) {
 function editNote(note, context) {
   if (context) patchContexts.set(note, context);
   if (proposal?.note === note) return reviewFix(proposal);
+  if (proposal?.batch?.includes(note))
+    return notify("This note is in the active batch.");
   const body = modal(base(note.path) + " · " + note.line);
   const area = element("textarea", "");
   area.value = note.text;
@@ -1569,6 +1582,9 @@ function commands() {
       },
     ],
     ...($("reviewHead").hidden && file ? sourceActions : []),
+    ...(agent
+      ? [["Batch fixes", "Ctrl Shift Enter", batchNotes, "chat-text"]]
+      : []),
     ["Refresh workspace", "", $("refresh")],
   ]) {
     const b = button(label, () => {
@@ -1681,10 +1697,18 @@ window.onkeydown = (e) => {
   }
   if (e.altKey && (inReview || e.target.matches("input, textarea, select")))
     return;
-  if (e.altKey && ["w", "n", "f", "[", "]"].includes(k)) {
+  if (agent && (e.metaKey || e.ctrlKey) && e.shiftKey && k === "enter") {
+    e.preventDefault();
+    batchNotes();
+    return;
+  }
+  if (
+    e.altKey &&
+    ["w", "n", "f", "[", "]", ...(agent ? ["e"] : [])].includes(k)
+  ) {
     e.preventDefault();
     if (k === "w") closeTab(file);
-    else if (k === "n") addNote();
+    else if (k === "n" || k === "e") addNote();
     else if (k === "f") fold();
     else if (tabs.length) {
       const path =
@@ -1956,7 +1980,9 @@ async function index() {
         ? "Codex"
         : provider === "claude"
           ? "Claude"
-          : "";
+          : provider === "custom"
+            ? "Custom"
+            : "";
     $("editBtn").hidden = !editable;
     $("newBtn").hidden = !editable || mode !== "browse";
     $("access").firstChild.replaceWith(
