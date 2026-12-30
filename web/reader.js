@@ -1404,11 +1404,45 @@ async function batchNotes() {
     notify("Could not load agent tools");
   }
 }
+function commandSnippet(label, command) {
+  const block = element("div", "", "commandSnippet");
+  const code = element("code", "");
+  // Keep short flags together without changing the text copied into a shell.
+  for (const token of command.split(/(\s+)/))
+    code.append(token.startsWith("--") ? element("span", token) : token);
+  const copy = button("Copy", async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      copy.textContent = "Copied";
+    } catch {
+      window.getSelection()?.selectAllChildren(code);
+      copy.textContent = "Selected";
+    }
+    setTimeout(() => (copy.textContent = "Copy"), 1800);
+  });
+  copy.setAttribute(
+    "aria-label",
+    label ? "Copy " + label + " command" : "Copy command",
+  );
+  copy.setAttribute("aria-live", "polite");
+  block.append(element("span", label || "Terminal"), copy, code);
+  return block;
+}
+function commandHelp(title, ...items) {
+  const help = element("details", "", "commandHelp");
+  const body = element("div", "", "commandBody");
+  body.append(...items);
+  help.append(element("summary", title), body);
+  return help;
+}
 function showNotes() {
+  const add = button("Add a note", addNote);
+  add.prepend(glyph("note-pencil", 16));
+  add.className = "panelAction";
   results.replaceChildren(
     document.body.classList.contains("reviewing")
       ? element("p", "Select a line number in the diff to add a review note.")
-      : button("Add a note", addNote),
+      : add,
   );
   if (agent && !proposal && notes.some((n) => !n.resolved && !n.patch))
     results.append(button("Batch fixes", batchNotes));
@@ -1447,15 +1481,29 @@ function showNotes() {
       element("p", "Notes stay in this browser for this workspace."),
     );
   else results.append(button("Export notes", () => downloadNotes(notes)));
-  if (!agent) {
-    const help = element("details", "");
-    help.append(
-      element("summary", "Connect a coding agent"),
+  if (!agent && !document.body.hasAttribute("data-shared")) {
+    const windows = /^Win/i.test(
+      navigator.userAgentData?.platform || navigator.platform,
+    );
+    const help = commandHelp(
+      "Connect a coding agent",
       element(
         "p",
-        "On a trusted checkout, set LUMEN_CODEX or LUMEN_CLAUDE to the CLI’s absolute path. Start Lumen with --edit and --agent=codex or --agent=claude.",
+        "Run in a trusted project using " +
+          (windows ? "PowerShell" : "your shell") +
+          ". Local clients can edit files and send excerpts to your agent at your expense.",
       ),
     );
+    for (const name of ["Codex", "Claude"]) {
+      const cli = name.toLowerCase();
+      const setting = "LUMEN_" + name.toUpperCase();
+      const setup = windows
+        ? `$env:${setting} = (Get-Command ${cli}.exe -ErrorAction Stop).Source; `
+        : `${setting}="$(command -v ${cli})" `;
+      help.lastElementChild.append(
+        commandSnippet(name, setup + "lumen . --edit --agent=" + cli),
+      );
+    }
     results.append(help);
   }
 }

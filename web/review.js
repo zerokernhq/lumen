@@ -167,19 +167,8 @@ function terminalActions(url = "", withNotes = false) {
     );
   }
   for (const [label, command] of commands) {
-    const details = element("details", "");
+    const details = commandHelp(label, commandSnippet("", "lumen " + command));
     details.name = "terminalAction";
-    const preview = element("pre", "lumen " + command);
-    const copy = button("Copy command", async () => {
-      try {
-        await navigator.clipboard.writeText(preview.textContent);
-        copy.textContent = "Copied";
-      } catch {
-        copy.textContent = "Select the command to copy";
-      }
-    });
-    copy.className = "action";
-    details.append(element("summary", label), preview, copy);
     body.append(details);
   }
 }
@@ -193,9 +182,23 @@ async function reviewChanges() {
     results.append(
       element(
         "p",
-        "Open a GitHub, GitLab, Codeberg or Bitbucket review link or a local patch. To inspect a trusted checkout, start Lumen with --git.",
+        "Open a review link from GitHub, GitLab, Codeberg or Bitbucket, or choose a local patch.",
       ),
     );
+    if (!document.body.hasAttribute("data-shared")) {
+      const local = element("section", "", "localReview");
+      const title = element("h3", "Local changes");
+      title.prepend(glyph("git-branch", 16));
+      local.append(
+        title,
+        element(
+          "p",
+          "Run from a trusted checkout to compare branches and inspect changes.",
+        ),
+        commandSnippet("Git", "lumen . --git"),
+      );
+      results.append(local);
+    }
     return;
   }
   const token = (gitRequest = {});
@@ -711,6 +714,7 @@ async function openPatch(label, readPatch, detailsRequest, localCommit) {
       }
       if (
         hosted &&
+        !document.body.hasAttribute("data-shared") &&
         /^https:\/\/(github\.com|gitlab\.com)\/[a-z0-9_.\/-]+$/i.test(label)
       ) {
         aside.append(
@@ -872,18 +876,38 @@ $("linkBtn").onclick = () => {
   const error = element("p", "");
   error.setAttribute("role", "alert");
   const submit = element("button", "Open diff", "action");
-  const details = element("details", "");
-  details.append(
-    element("summary", "Private repository?"),
+  const commands = element("div", "", "reviewCommands");
+  const details = commandHelp(
+    "Private repository?",
     element(
       "p",
-      "Start Lumen with your authenticated gh or glab CLI. The title and patch are visible to other local users.",
+      "Paste a review link above, then run the matching command with gh or glab signed in. Other local users can read the title and patch.",
     ),
-    element(
-      "pre",
-      "lumen . 7878 --pr=GITHUB_URL\nlumen . 7878 --mr=GITLAB_URL",
-    ),
+    commands,
   );
+  details.hidden = document.body.hasAttribute("data-shared");
+  link.oninput = () => {
+    if (details.hidden) return;
+    // Only interpolate simple forge paths. Drop query strings, fragments and credentials.
+    const url = link.value.trim().split(/[?#]/, 1)[0].replace(/\/$/, "");
+    const pr = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(
+      url,
+    );
+    const mr =
+      /^https:\/\/gitlab\.com\/(?:[\w.-]+\/){2,}-\/merge_requests\/[1-9]\d*$/.test(
+        url,
+      );
+    commands.replaceChildren();
+    if (!mr)
+      commands.append(
+        commandSnippet("GitHub", "lumen . --pr=" + (pr ? url : "GITHUB_URL")),
+      );
+    if (!pr)
+      commands.append(
+        commandSnippet("GitLab", "lumen . --mr=" + (mr ? url : "GITLAB_URL")),
+      );
+  };
+  link.oninput();
   submit.append(glyph("arrow-right", 16));
   const label = element("label", "Review URL", "reviewURL");
   label.append(link);
