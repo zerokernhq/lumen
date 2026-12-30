@@ -81,7 +81,7 @@ pub fn lsp_response(root: Root, req: http.Request, jobs: std.sync.Channel<Symbol
         (std.os.target() is .Windows && !program.ascii_lower_str().ends_with(".exe")) {
         return http.Response.text(422, "No language server found. Set LUMEN_LSP to its absolute executable path.")
     }
-    let text = std.text.from_utf8_slice(data.view_of()) ?? ""
+    let text = std.bytes.Bytes.into_str(move data) ?? ""
     let directory = std.sys.Fs.resolve(root.path)?
     if !root_matches(Root { path: directory.clone(), id: root.id }) { return http.Response.status(409) }
     let .Ok(id) = try std.Uuid.v4() else { return http.Response.status(500) }

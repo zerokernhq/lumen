@@ -4,3 +4,14 @@ __pycache__/
 /lumen.exe
 /scripts/.modules/
 /scripts/node_modules/
+
+# Only the public release verifier belongs in the repository.
+/keys/*
+!/keys/allowed_signers
+*.key
+*.pem
+*.p12
+*.pfx
+.env
+.env.*
+!.env.example

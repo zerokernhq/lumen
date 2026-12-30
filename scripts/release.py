@@ -43,7 +43,8 @@ def collect(run_id, destination):
     checksums = [f"# Lumen {commit} GitHub Actions run {run_id}"]
     for item in sorted(items, key=lambda a: a["name"]):
         name = item["name"]
-        if item["expired"] or item["workflow_run"]["head_sha"] != commit:
+        workflow = item["workflow_run"]
+        if item["expired"] or workflow["id"] != run_id or workflow["head_sha"] != commit:
             raise ValueError(f"Expired or mismatched build for {name}")
         data = api(f"actions/artifacts/{item['id']}/zip")
         digest = hashlib.sha256(data).hexdigest()
@@ -66,7 +67,8 @@ def collect(run_id, destination):
 
 def sign(destination, key):
     shutil.copyfile(SIGNERS, destination / "allowed_signers")
-    files = [*sorted(destination.glob("*.zip")), destination / "SHA256SUMS"]
+    files = [destination / f"lumen-{platform}.zip" for platform in sorted(PLATFORMS)]
+    files.append(destination / "SHA256SUMS")
     subprocess.run(["ssh-keygen", "-Y", "sign", "-f", key, "-n", NAMESPACE, *files],
                    check=True)
     for file in files:

@@ -104,7 +104,7 @@ priv fn invoke_agent(cmd: std.sys.Command, prompt: str, pending: std.sync.Shared
         return ""
     }
     if child.wait()? != .Code(0) { return "" }
-    std.text.from_utf8_slice(output.view_of()) ?? ""
+    std.bytes.Bytes.into_str(move output) ?? ""
 }
 
 priv fn reply_json(output: str) -> str {
@@ -294,7 +294,7 @@ priv fn prepare_note(root: Root, note: Comment, mut job: Job) -> Option<http.Res
     let data = std.sys.Fs.read_regular_bounded_fd(fd, AGENT_EDIT_LIMIT)?
     if !edit_text(data.view_of()) { return .Some(http.Response.status(415)) }
     if version(std.sys.Fs.stat_fd(fd)?, data.view_of()) != note.revision { return .Some(http.Response.status(409)) }
-    let text = std.text.from_utf8_slice(data.view_of()) ?? ""
+    let text = std.bytes.Bytes.into_str(move data) ?? ""
     if text.starts_with("\u{feff}") { text = text[3..text.len()].clone() }
     let crlf = text.contains("\r\n")
     let normalized = text.replace("\r\n", "\n")

@@ -55,6 +55,17 @@ class Reader(unittest.TestCase):
                         {"path": "src/a b.blood", "line": 1, "snippet": "// café"}
                     ])
                     self.assertEqual(result["skipped"], 1)
+                    # Invalid UTF-8 still consumes the byte budget. Leave a file that
+                    # would cross the batch boundary for the next search request.
+                    (root / "malformed").write_bytes(b"\xff")
+                    (root / "one").write_bytes(b"a" * (2 << 20))
+                    (root / "two").write_bytes("CAFé\n".encode().ljust(2 << 20, b"b"))
+                    batch = dict(search, paths=["malformed", "one", "two"], budget=8 << 20)
+                    result = json.loads(request("/api/search", 200, "POST", json.dumps(batch)))
+                    self.assertEqual(result, dict(hits=[], examined=1, skipped=1, bytes=(2 << 20) + 1))
+                    batch["paths"] = batch["paths"][result["examined"] + result["skipped"]:]
+                    result = json.loads(request("/api/search", 200, "POST", json.dumps(batch)))
+                    self.assertEqual(result["hits"], [{"path": "two", "line": 1, "snippet": "CAFé"}])
                     for paths in [["../outside"], [".env"], ["a"] * 33]:
                         search["paths"] = paths
                         request("/api/search", 400, "POST", json.dumps(search))
