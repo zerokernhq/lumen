@@ -19,7 +19,7 @@ test ! -e "$HOME/.local/bin/lumen"
 test "$(cat "$profile")" = '# existing settings'
 
 # Serve a real release ZIP at the expected URL without relying on GitHub CLI.
-version=v0.1.2
+version=v0.1.3
 asset="lumen-$platform.zip"
 url="https://github.com/zerokernhq/lumen/releases/download/$version/$asset"
 if [ "$#" -eq 1 ]; then
@@ -59,8 +59,18 @@ done
 cp "$profile" "$root/first"
 sh scripts/install.sh "$archive"
 if [ "$#" -eq 0 ]; then
-    # Exercise the live release URL without credentials.
-    sh < scripts/install.sh
+    installer=scripts/install.sh
+    if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REPOSITORY:-}" = zerokernhq/lumen ]; then
+        installer="$root/install.sh"
+        curl -fsSL "https://raw.githubusercontent.com/zerokernhq/lumen/$GITHUB_SHA/scripts/install.sh" -o "$installer"
+        cmp scripts/install.sh "$installer"
+    fi
+    # Check the quick start in the user's current shell before testing a new shell.
+    "$SHELL" -c '
+        sh < "$1" && export PATH="$HOME/.local/bin:$PATH" &&
+        test "$(command -v lumen)" = "$HOME/.local/bin/lumen" &&
+        test "$(lumen --version)" = "lumen ${2#v}"
+    ' lumen-install "$installer" "$version"
 fi
 cmp "$profile" "$root/first"
 grep -q '^# existing settings$' "$profile"
@@ -69,10 +79,10 @@ grep -q '^# existing settings$' "$profile"
 mkdir "$root/another project"
 (
     cd "$root/another project"
-    "$SHELL" -ic 'test "$(command -v lumen)" = "$HOME/.local/bin/lumen" && test "$(lumen --version)" = "lumen 0.1.2"'
+    "$SHELL" -ic 'test "$(command -v lumen)" = "$HOME/.local/bin/lumen" && test "$(lumen --version)" = "lumen 0.1.3"'
 )
 if install_public "$root/bad.zip"; then exit 1; fi
-test "$("$HOME/.local/bin/lumen" --version)" = "lumen 0.1.2"
+test "$("$HOME/.local/bin/lumen" --version)" = "lumen 0.1.3"
 cmp "$profile" "$root/first"
 
 # Preserve unrelated binaries, even with a valid archive available.

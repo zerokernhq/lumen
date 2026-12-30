@@ -20,24 +20,24 @@ param([Alias('Archive')][string]$LumenInstallerArchive)
         if ($LumenInstallerArchive) {
             Copy-Item -LiteralPath $LumenInstallerArchive -Destination $zip
         } else {
-            $url = 'https://github.com/zerokernhq/lumen/releases/download/v0.1.2/lumen-windows-x86_64.zip'
+            $url = 'https://github.com/zerokernhq/lumen/releases/download/v0.1.3/lumen-windows-x86_64.zip'
             try {
                 Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip
             } catch {
                 # GitHub responds with 404 for an unauthenticated private release.
                 if ($_.Exception.Response.StatusCode -ne 404 -or !(Get-Command gh -ErrorAction SilentlyContinue)) { throw }
-                gh release download v0.1.2 -R zerokernhq/lumen -p lumen-windows-x86_64.zip -O $zip --clobber
+                gh release download v0.1.3 -R zerokernhq/lumen -p lumen-windows-x86_64.zip -O $zip --clobber
                 if ($LASTEXITCODE -ne 0) { throw 'Download failed. Check gh auth status and repository access.' }
             }
         }
 
-        # Pinned from the signed v0.1.2 SHA256SUMS.
-        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne 'aa93fd9a98541e16b4ae8069b02ed7ac2a3e5ba82f9d585ca55d9b17f89aba61') {
+        # Pinned from the signed v0.1.3 SHA256SUMS.
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '9b5ae028c5a91dff2129262a945e467ddfbde2c0037d810711b027c40569123b') {
             throw 'Lumen ZIP checksum mismatch. Installation stopped.'
         }
         $bundle = Join-Path $temp 'bundle'
         Expand-Archive -LiteralPath $zip -DestinationPath $bundle
-        if ((& "$bundle\lumen.exe" --version) -ne 'lumen 0.1.2' -or $LASTEXITCODE -ne 0) {
+        if ((& "$bundle\lumen.exe" --version) -ne 'lumen 0.1.3' -or $LASTEXITCODE -ne 0) {
             throw 'The downloaded Lumen executable could not be verified.'
         }
         if (Test-Path -LiteralPath $bin) {
@@ -47,7 +47,8 @@ param([Alias('Archive')][string]$LumenInstallerArchive)
                 # Only replace a known Lumen release, never an unrelated executable.
                 if ($installed -notin @(
                     'ed54bdd29c61fcfe93554746bd341310963c0fd190d832e281ee8846533f72af',
-                    '21fe038b0f2be1588d2a8bbf44ba4e254e9b7fa90e1692321989387dc17e565a'
+                    '21fe038b0f2be1588d2a8bbf44ba4e254e9b7fa90e1692321989387dc17e565a',
+                    '03147afda50dc0679fdfd854bc24a69d3c98c0b18cd0dd7a48482c8bef661a2f'
                 )) {
                     throw "An existing installation at $bin differs. Move it aside before installing."
                 }

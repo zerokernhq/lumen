@@ -32,13 +32,13 @@ try {
 
     $archive = Join-Path $root 'download.zip'
     $downloads = 'https://github.com/zerokernhq/lumen/releases/download'
-    Invoke-WebRequest -UseBasicParsing -Uri "$downloads/v0.1.2/lumen-windows-x86_64.zip" -OutFile $archive
+    Invoke-WebRequest -UseBasicParsing -Uri "$downloads/v0.1.3/lumen-windows-x86_64.zip" -OutFile $archive
     # Exercise the public download without GitHub CLI.
     & {
         function gh { throw 'Public installation used the GitHub CLI' }
         function Invoke-WebRequest {
             param([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing)
-            if (!$UseBasicParsing -or $Uri -cne "$downloads/v0.1.2/lumen-windows-x86_64.zip") {
+            if (!$UseBasicParsing -or $Uri -cne "$downloads/v0.1.3/lumen-windows-x86_64.zip") {
                 throw "Unexpected public download request for $Uri"
             }
             Copy-Item -LiteralPath $archive -Destination $OutFile
@@ -46,21 +46,30 @@ try {
         Get-Content -LiteralPath $installer -Raw | Invoke-Expression
     }
     if ((Get-Command lumen).Source -ne "$bin\lumen.exe") { throw 'Lumen missing from current Path' }
-    if ((lumen --version) -ne 'lumen 0.1.2') { throw 'Unexpected version' }
+    if ((lumen --version) -ne 'lumen 0.1.3') { throw 'Unexpected version' }
     $current = $env:Path
-    Get-Content -LiteralPath $installer -Raw | Invoke-Expression
+    $script = Get-Content -LiteralPath $installer -Raw
+    if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REPOSITORY -eq 'zerokernhq/lumen') {
+        # Test PowerShell's handling of the public response at this exact revision.
+        $remote = Invoke-RestMethod "https://raw.githubusercontent.com/zerokernhq/lumen/$env:GITHUB_SHA/scripts/install.ps1"
+        if ($remote -isnot [string] -or !$remote.Replace("`r`n", "`n").Equals($script.Replace("`r`n", "`n"))) {
+            throw 'Public installer differs from the checked-out script'
+        }
+        $script = $remote
+    }
+    $script | Invoke-Expression
     & $installer -Archive $archive
 
     # Simulate an existing install from the previous signed release.
-    Invoke-WebRequest -UseBasicParsing -Uri "$downloads/v0.1.1/lumen-windows-x86_64.zip" -OutFile "$root\previous.zip"
-    if ((Get-FileHash -LiteralPath "$root\previous.zip" -Algorithm SHA256).Hash -ne 'df552ba30e4a1c47f8096b1cd87e652e2a6b2b64aacf318006e9a2ad4848ca66') {
+    Invoke-WebRequest -UseBasicParsing -Uri "$downloads/v0.1.2/lumen-windows-x86_64.zip" -OutFile "$root\previous.zip"
+    if ((Get-FileHash -LiteralPath "$root\previous.zip" -Algorithm SHA256).Hash -ne 'aa93fd9a98541e16b4ae8069b02ed7ac2a3e5ba82f9d585ca55d9b17f89aba61') {
         throw 'Previous Windows release checksum mismatch'
     }
     Expand-Archive -LiteralPath "$root\previous.zip" -DestinationPath "$root\previous"
     Move-Item -LiteralPath $bin -Destination "$root\current"
     Move-Item -LiteralPath "$root\previous" -Destination $bin
     & $installer -Archive $archive
-    if ((lumen --version) -ne 'lumen 0.1.2') { throw 'Upgrade failed' }
+    if ((lumen --version) -ne 'lumen 0.1.3') { throw 'Upgrade failed' }
     foreach ($notice in 'LICENSE', 'licenses\Pele.txt', 'licenses\Phosphor.txt', 'licenses\Blood\LICENSE',
              'licenses\Blood\THIRD-PARTY-NOTICES.md', 'licenses\Blood\UNICODE-LICENSE.txt') {
         if ((Get-FileHash -LiteralPath "$root\current\$notice").Hash -ne (Get-FileHash -LiteralPath "$bin\$notice").Hash) {
