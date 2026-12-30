@@ -336,6 +336,20 @@ function saveTabs() {
       positions: [...positions].slice(-40),
     });
 }
+$("tabs").addEventListener(
+  "wheel",
+  (event) => {
+    const bar = event.currentTarget;
+    if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY)
+      return;
+    const unit =
+      event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bar.clientWidth : 1;
+    const start = bar.scrollLeft;
+    bar.scrollLeft += event.deltaY * unit;
+    if (bar.scrollLeft !== start) event.preventDefault();
+  },
+  { passive: false },
+);
 function tabBar() {
   const bar = $("tabs");
   const previous =
@@ -425,10 +439,11 @@ function closeTab(path) {
   saveTabs();
 }
 function entry(path, label) {
-  const node = button(label, () =>
-    openFile(path, positions.get(path) || 1, true),
-  );
-  node.prepend(fileIcon(path));
+  const node = button("", () => openFile(path, positions.get(path) || 1, true));
+  const text = element("span", base(path));
+  const parent = path.slice(0, -base(path).length);
+  if (label === path && parent) text.append(element("small", parent));
+  node.append(fileIcon(path), text);
   node.title = path;
   if (path === file) node.setAttribute("aria-current", "page");
   return node;
@@ -449,7 +464,9 @@ function folder(parent, items, prefix) {
   }
   for (const [key, children] of groups) {
     const dir = element("details", "");
-    const heading = element("summary", key.slice(prefix.length, -1));
+    const heading = element("summary", "");
+    heading.title = key;
+    heading.append(element("span", key.slice(prefix.length, -1)));
     heading.prepend(glyph("caret-right", 13), glyph("folder", 17));
     dir.append(heading);
     function populate() {
@@ -969,7 +986,7 @@ async function preview() {
 }
 $("previewBtn").onclick = preview;
 function symbol(name, line, type) {
-  const node = button(name, () => {
+  const node = button("", () => {
     panels();
     if (markdown(file) && !$("preview").hidden) {
       const heading = $("preview").querySelector('[data-line="' + line + '"]');
@@ -982,6 +999,7 @@ function symbol(name, line, type) {
     jump(line);
     viewer.focus();
   });
+  node.append(element("span", name));
   node.dataset.line = line;
   node.dataset.number = line + 1;
   node.prepend(
@@ -1508,9 +1526,23 @@ function showChangedFiles() {
   results.querySelector("input[type=search]")?.focus();
 }
 const commandPanel = $("commands");
+const commandQuery = $("commandQuery");
+const commandList = $("commandList");
+commandQuery.oninput = () => {
+  const terms = commandQuery.value.toLowerCase().trim().split(/\s+/);
+  for (const item of commandList.children) {
+    const text = item.textContent.toLowerCase();
+    item.hidden = !terms.every((term) => text.includes(term));
+  }
+  $("commandEmpty").hidden = !!commandList.querySelector(
+    "button:not([hidden])",
+  );
+  commandList.scrollTop = 0;
+};
 function commands() {
-  const body = $("commandList");
-  body.replaceChildren();
+  commandList.replaceChildren();
+  commandQuery.value = "";
+  $("commandEmpty").hidden = true;
   commandPanel.style.setProperty(
     "--anchor",
     $("menuBtn").getBoundingClientRect().left + "px",
@@ -1533,6 +1565,7 @@ function commands() {
               write("minimap", showMap);
               drawMap();
             },
+            "columns",
           ],
         ]
       : []),
@@ -1548,7 +1581,7 @@ function commands() {
     ["Wrap long lines", "", $("wrapBtn")],
     ["Share source", "", $("shareBtn")],
     ["Find in file", "Ctrl F", $("findBtn")],
-    ["Go to line", "Ctrl G", go],
+    ["Go to line", "Ctrl G", go, "hash"],
     [
       "Jump to symbol",
       "Ctrl Shift O",
@@ -1560,17 +1593,18 @@ function commands() {
         }
         $("symbolFilter").select();
       },
+      "tree-view",
     ],
-    ["Fold current block", "Alt F", fold],
-    ["Copy file and line", "", copyLocation],
-    ["Add line note", "Alt N", addNote],
+    ["Fold current block", "Alt F", fold, "caret-double-up"],
+    ["Copy file and line", "", copyLocation, "file-text"],
+    ["Add line note", "Alt N", addNote, "note-pencil"],
     ...(notes.some((n) => !n.patch && n.path === file && !n.resolved)
       ? [
-          ["Next open note", "F8", () => nextNote(false)],
-          ["Previous open note", "Shift F8", () => nextNote(true)],
+          ["Next open note", "F8", () => nextNote(false), "arrow-down"],
+          ["Previous open note", "Shift F8", () => nextNote(true), "arrow-up"],
         ]
       : []),
-    ["Close tab", "Alt W", () => closeTab(file)],
+    ["Close tab", "Alt W", () => closeTab(file), "x"],
     ...(!mobile.matches
       ? [
           [
@@ -1586,9 +1620,10 @@ function commands() {
       () => {
         watching = !watching;
       },
+      "arrows-clockwise",
     ],
-    ["Zoom in", "Ctrl +", () => zoom(height - 8)],
-    ["Zoom out", "Ctrl -", () => zoom(height - 10)],
+    ["Zoom in", "Ctrl +", () => zoom(height - 8), "magnifying-glass"],
+    ["Zoom out", "Ctrl -", () => zoom(height - 10), "magnifying-glass"],
   ];
   const reviewActions = [
     [
@@ -1615,6 +1650,7 @@ function commands() {
         revealPanel();
         side("workspaceSearch");
       },
+      "magnifying-glass",
     ],
     ...($("reviewHead").hidden && file ? sourceActions : []),
     ...(agent
@@ -1627,28 +1663,40 @@ function commands() {
       if (typeof action === "function") action();
       else action.click();
     });
-    if (icon) b.prepend(glyph(icon, 17));
+    const kind = action.dataset?.icon;
+    b.prepend(glyph(icon || icons[kind] || kind || "command", 17));
     if (key) b.append(element("kbd", shortcut(key)));
-    body.append(b);
+    commandList.append(b);
   }
 }
 commandPanel.addEventListener("beforetoggle", (e) => {
   if (e.newState === "open") {
     panels();
     commands();
-    $("commandList").scrollTop = 0;
+    commandList.scrollTop = 0;
   }
 });
 commandPanel.onkeydown = (e) => {
-  if (e.target === $("themeSelect")) return;
+  if (e.isComposing || e.target === $("themeSelect")) return;
+  if (e.target === commandQuery) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commandList.querySelector("button:not([hidden]):enabled")?.click();
+      return;
+    }
+    if (["Home", "End"].includes(e.key)) return;
+  }
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
   e.preventDefault();
-  const items = Array.from($("commandList").children);
+  const items = Array.from(
+    commandList.querySelectorAll("button:not([hidden]):enabled"),
+  );
+  if (!items.length) return;
   const i = items.indexOf(document.activeElement);
   const target =
     e.key === "Home"
       ? 0
-      : e.key === "End"
+      : e.key === "End" || (i === -1 && e.key === "ArrowUp")
         ? items.length - 1
         : (i + (e.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
   items[target].focus();
@@ -1675,7 +1723,8 @@ window.onkeydown = (e) => {
       $("menuBtn").focus();
       return;
     }
-    if (!e.metaKey && !e.ctrlKey && !e.altKey) return;
+    if (e.target === commandQuery || (!e.metaKey && !e.ctrlKey && !e.altKey))
+      return;
     commandPanel.hidePopover();
   }
   if (e.key === "Escape") {
@@ -1785,8 +1834,7 @@ window.onkeydown = (e) => {
   } else if (Object.hasOwn(actions, k)) {
     e.preventDefault();
     actions[k].click();
-    if (actions[k] === $("menuBtn"))
-      $("commandList").firstElementChild?.focus();
+    if (actions[k] === $("menuBtn")) commandQuery.focus();
   }
 };
 async function readText(response, line, signal) {
