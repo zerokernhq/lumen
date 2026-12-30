@@ -3,6 +3,7 @@ namespace lumen
 test "Git status retains spaces and embedded newlines, filters hidden paths" {
     let data = parse_status("## main...origin/main [ahead 1]\0 M src/a b.blood\0?? x\ny\0D  gone\0?? .env\0")
     assert data.branch == "main"
+    assert data.upstream == "origin/main" && data.ahead == 1
     assert data.files.len() == 3
     assert data.files[0].path == "src/a b.blood"
     assert data.files[0].status == "M"
@@ -47,4 +48,12 @@ test "Git commits use NUL delimiters and preserve subject and author fields" {
     assert items[0].subject == "fix | whitespace"
     assert items[1].date == "2026-09-01"
     assert items[1].subject == ""
+}
+
+test "Git status tracks unpushed commits only against a configured upstream" {
+    let split = parse_status("## feature...fork/main [ahead 21, behind 3]\0")
+    assert split.upstream == "fork/main" && split.ahead == 21
+    for line in ["## feature...fork/main", "## feature...fork/main [behind 1]", "## HEAD (no branch)", "## feature"] {
+        assert parse_status(line).ahead == 0
+    }
 }

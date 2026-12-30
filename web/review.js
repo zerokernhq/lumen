@@ -53,16 +53,34 @@ async function inspectGit(op, path, commit = "") {
     notify(err.message);
   }
 }
-async function commits(ahead = false, base = "") {
+async function commits(ahead = false, base = "", tracking = null) {
   const token = (gitRequest = {});
   results.replaceChildren();
   try {
     const entries = await git(ahead ? "ahead" : "commits", null, base);
     if (mode !== "gitBtn" || token !== gitRequest) return;
     results.replaceChildren(button("Back to changes", showGit));
+    if (tracking)
+      results.append(
+        element(
+          "p",
+          "Unpushed to " +
+            tracking.upstream +
+            (tracking.ahead > entries.length
+              ? " · latest " + entries.length
+              : ""),
+        ),
+      );
     for (const entry of entries) {
       const b = button(entry.subject || entry.id.slice(0, 10), () =>
-        inspectGit("commit", null, entry.id),
+        tracking
+          ? openPatch(
+              "commit " + entry.id,
+              () => git("commit", null, entry.id),
+              null,
+              { entry, tracking },
+            )
+          : inspectGit("commit", null, entry.id),
       );
       b.append(
         element(
@@ -164,6 +182,18 @@ async function reviewChanges() {
     prefer.onchange = () => write("sourceFirst", prefer.checked);
     const label = element("label", "");
     label.append(prefer, " Open source first");
+    const ahead = button("Commits ahead of base", () => {
+      const base = ref.value.trim();
+      commits(true, base, !base && status.ahead ? status : null);
+    });
+    ref.oninput = () => {
+      const unpushed = !ref.value.trim() && status.ahead;
+      ahead.textContent = unpushed
+        ? "Unpushed commits · " + status.ahead
+        : "Commits ahead of base";
+      if (unpushed) ahead.append(element("small", status.upstream));
+    };
+    ref.oninput();
     results.replaceChildren(
       ref,
       refs,
@@ -174,7 +204,7 @@ async function reviewChanges() {
         showGit();
       }),
       button("Commit history", () => commits()),
-      button("Commits ahead of base", () => commits(true, ref.value.trim())),
+      ahead,
       button("Blame active file", () => inspectGit("blame", file)),
       element(
         "p",
@@ -355,7 +385,7 @@ async function openInitialReview() {
 $("pullBtn").onclick = () =>
   openInitialReview().catch((error) => notify(error.message));
 
-async function openPatch(label, readPatch, titleRequest) {
+async function openPatch(label, readPatch, titleRequest, localCommit) {
   const token = (gitRequest = {}),
     selected = request;
   inspection++;
@@ -443,19 +473,36 @@ async function openPatch(label, readPatch, titleRequest) {
         "gitlab.com": "GitLab merge request",
         "codeberg.org": "Codeberg pull request",
         "bitbucket.org": "Bitbucket pull request",
-      }[location?.hostname] || "Local patch";
+      }[location?.hostname] ||
+      (localCommit ? "Unpushed commit" : "Local patch");
     const parts = hosted ? location.pathname.slice(1).split("/") : [];
     const project = hosted ? parts.slice(0, gitlab ? -3 : -2).join("/") : label;
     const ref = hosted ? (gitlab ? "!" : "#") + parts.at(-1) : "";
     const meta = element("div", "", "changeSource");
     meta.append(element("small", provider));
-    const title = element("span", project);
+    const title = element("span", localCommit?.entry.subject || project);
+    if (localCommit)
+      meta.append(element("b", localCommit.entry.id.slice(0, 8)));
     title.dir = "auto";
     const details = button("", () => {
       const body = modal("Review details");
       const full = element("h3", title.textContent);
       full.dir = "auto";
       body.append(full);
+      if (localCommit) {
+        const { entry, tracking } = localCommit;
+        body.append(
+          element(
+            "p",
+            entry.author +
+              " · " +
+              entry.date +
+              " · ahead of " +
+              tracking.upstream,
+          ),
+          element("code", entry.id),
+        );
+      }
       if (hosted) body.append(meta.querySelector("a").cloneNode(true));
       body.append(
         element("p", "Current file"),
@@ -488,6 +535,8 @@ async function openPatch(label, readPatch, titleRequest) {
       if (!file) openDefaultFile();
       render(true);
       if (mode === "notesBtn") showNotes();
+      else if (mode === "gitBtn" && localCommit)
+        commits(true, "", localCommit.tracking);
       else if (mode === "gitBtn") showGit();
     });
     exit.className = "closeReview";

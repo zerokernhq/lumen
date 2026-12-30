@@ -151,6 +151,41 @@ test("work in a trusted local repository", async (t) => {
         },
       );
       await t.test(
+        "review only unpushed commits against the tracked branch",
+        async () => {
+          git("branch", "--set-upstream-to=main");
+          fs.writeFileSync(path.join(root, "draft.txt"), "uncommitted draft\n");
+          await open();
+          await p.click("#gitBtn");
+          await p
+            .getByRole("button", { name: /Unpushed commits · 1.*main/ })
+            .click();
+          await p
+            .locator("#results button")
+            .filter({ hasText: "Second draft" })
+            .click();
+          await p
+            .locator("#reviewHead")
+            .filter({ hasText: "Second draft" })
+            .waitFor();
+          await p
+            .locator(".ld-add")
+            .filter({ hasText: "branch change" })
+            .waitFor();
+          assert.doesNotMatch(
+            await p.locator("#preview").innerText(),
+            /uncommitted/,
+          );
+          await btn("Mark reviewed").click();
+          await btn("Close review").click();
+          await btn("Back to changes").waitFor();
+          assert.doesNotMatch(
+            await p.locator("#results").innerText(),
+            /First draft/,
+          );
+        },
+      );
+      await t.test(
         "batch ordinary text search through the native endpoint",
         async () => {
           await open();

@@ -7,16 +7,25 @@ priv struct GitQuery { op: str, path: Option<str>, base: Option<str> }
 pub struct Change { path: str, status: str, staged: bool, unstaged: bool }
 
 @derive(std.Json)
-pub struct GitStatus { branch: str, files: Vec<Change> }
+pub struct GitStatus { branch: str, upstream: str, ahead: u64, files: Vec<Change> }
 
 // Porcelain v1 with -z and --no-renames gives one unquoted path per record.
 // The two status columns distinguish index changes from working tree changes.
 pub fn parse_status(text: str) -> GitStatus {
-    let result = GitStatus { branch: "", files: [] }
+    let result = GitStatus { branch: "", upstream: "", ahead: 0, files: [] }
     for row in text.split("\0") {
         if row.starts_with("## ") {
             let branch = row[3..row.len()]
             let end = branch.find("...") ?? branch.len()
+            if end + 3 < branch.len() {
+                let tracking = branch[end + 3..branch.len()]
+                let stop = tracking.find(" ") ?? tracking.len()
+                result.upstream = tracking[0..stop].clone()
+                if tracking[stop..tracking.len()].starts_with(" [ahead ") && tracking.ends_with("]") {
+                    let count = tracking[stop + 8..tracking.len() - 1]
+                    result.ahead = std.num.parse_u64(count[0..count.find(",") ?? count.len()]) ?? 0
+                }
+            }
             let name = branch[0..end]
             result.branch = std.text.strip_prefix(name, "No commits yet on ") ?? name.clone()
         } else if row.len() > 3 && row.byte(2) == ' ' {
@@ -83,7 +92,7 @@ pub fn valid_ref(name: str) -> bool {
 
 // --name-status -z emits alternating status and path fields when renames are off.
 pub fn parse_comparison(base: str, text: str) -> GitStatus {
-    let result = GitStatus { branch: base.clone(), files: [] }
+    let result = GitStatus { branch: base.clone(), upstream: "", ahead: 0, files: [] }
     let fields = text.split("\0")
     let i: u64 = 0
     while i + 1 < fields.len() {
@@ -149,7 +158,7 @@ priv fn git_args(op: str, path: str, base: str) -> Vec<str> {
         return ["log", "-50", "--no-notes", "--no-decorate", "--format=%H%x00%an%x00%as%x00%s", "-z", "--end-of-options", revision, "--"]
     }
     match op {
-        "status" => ["status", "--porcelain=v1", "--branch", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"]
+        "status" => ["status", "--porcelain=v1", "--branch", "--ahead-behind", "-z", "--no-renames", "--ignore-submodules=all", "--untracked-files=all"]
         "log" => ["log", "-50", "--no-notes", "--no-decorate", "--format=%h %as %an  %s", "HEAD", "--"]
         "refs" => ["for-each-ref", "--sort=refname", "--format=%(refname:lstrip=2)", "refs/heads/"]
         "blame" if allowed(path) => ["blame", "--no-ext-diff", "--no-textconv", "--date=short", "HEAD", "--", path.clone()]
