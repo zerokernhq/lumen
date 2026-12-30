@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Lumen</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%20fill%3D%22%23ffbf45%22%3E%3Cpath%20d%3D%22M2%203h5v26H2zM9%2026%2011%203l5%201-5%2022zM12%2026%2021%206l4%203-11%2018zM15%2027l12-13%203%205-13%209zM18%2029l12-6v6z%22/%3E%3C/svg%3E"
+    />
+    <style>
+      /* reader.css */
+    </style>
+  </head>
+  <body autocapitalize="off" autocorrect="off" spellcheck="false">
+    <header>
+      <strong
+        ><span class="logo" aria-hidden="true"
+          ><svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 32 32"
+            fill="currentColor"
+          >
+            <path
+              d="M2 3h5v26H2zM9 26 11 3l5 1-5 22zM12 26 21 6l4 3-11 18zM15 27l12-13 3 5-13 9zM18 29l12-6v6z"
+            /></svg></span
+        >Lumen</strong
+      >
+      <div class="rail">
+        <div class="modes" role="group" aria-label="Workspace tools">
+          <button
+            id="browse"
+            data-icon="folder"
+            aria-pressed="true"
+            title="Project files"
+          >
+            Files
+          </button>
+          <button
+            id="workspaceSearch"
+            data-icon="search"
+            title="Search workspace"
+          >
+            Search
+          </button>
+          <button id="gitBtn" data-icon="branch" title="Changes and reviews">
+            Review
+          </button>
+          <button id="notesBtn" data-icon="note-pencil" title="Review notes">
+            Notes
+          </button>
+        </div>
+        <button
+          id="menuBtn"
+          popovertarget="commands"
+          data-icon="menu"
+          title="Commands and shortcuts (Ctrl+K)"
+        >
+          Menu
+        </button>
+      </div>
+      <button id="filesBtn" data-icon="sidebar" title="Toggle files (Ctrl+B)">
+        Files
+      </button>
+      <button id="back" data-icon="back" title="Back">Back</button>
+      <button id="forward" data-icon="forward" title="Forward">Forward</button>
+      <button id="quick" data-icon="search">Quick open<kbd>Ctrl P</kbd></button>
+
+      <button id="shareBtn" data-icon="share" title="Share source">
+        Share
+      </button>
+      <button id="themeBtn" data-icon="theme" title="Change theme">
+        Theme
+      </button>
+      <button id="outlineBtn" data-icon="outline" title="Toggle outline">
+        Outline
+      </button>
+    </header>
+    <button id="scrim" aria-label="Dismiss panel" tabindex="-1"></button>
+    <aside id="files">
+      <div class="section">
+        <h2 id="sectionName">Files</h2>
+        <button id="newBtn" data-icon="plus" title="Create file" hidden>
+          New file
+        </button>
+        <button id="refresh" data-icon="reload" title="Refresh workspace">
+          Refresh
+        </button>
+        <button id="revealBtn" data-icon="target" title="Reveal active file">
+          Reveal</button
+        ><button id="collapse" data-icon="collapse" title="Collapse folders">
+          Collapse
+        </button>
+      </div>
+      <input
+        id="filter"
+        enterkeyhint="go"
+        autocomplete="off"
+        maxlength="256"
+        type="search"
+        placeholder="Filter files…"
+        aria-label="Find a file"
+      />
+      <nav id="tree" aria-label="Files"></nav>
+      <div id="patchTools" hidden>
+        <button id="pullBtn" hidden>Review pull request</button>
+        <button id="linkBtn">Open link</button
+        ><button id="patchBtn" title="Open a local patch or diff">
+          Open patch
+        </button>
+        <input id="patchInput" type="file" accept=".patch,.diff" hidden />
+      </div>
+      <nav id="results" hidden aria-label="Workspace results"></nav>
+    </aside>
+    <main aria-busy="true">
+      <div id="reviewHead" hidden></div>
+      <div id="tabs" aria-label="Open files"></div>
+      <div class="bar" id="tools">
+        <div id="path"></div>
+        <button id="editBtn" data-icon="edit" title="Edit source" hidden>
+          Edit</button
+        ><button id="previewBtn" hidden>Preview</button>
+        <button
+          id="wrapBtn"
+          data-icon="wrap"
+          title="Wrap long lines"
+          aria-pressed="false"
+        >
+          Wrap long lines
+        </button>
+        <button
+          id="foldBtn"
+          data-icon="fold"
+          title="Fold or unfold current block"
+        >
+          Fold
+        </button>
+        <button id="gotoBtn" data-icon="goto" title="Go to line (Ctrl+G)">
+          Go to line
+        </button>
+        <button id="findBtn" data-icon="search" title="Find in file (Ctrl+F)">
+          Find
+        </button>
+        <button
+          id="splitBtn"
+          data-icon="split"
+          title="Pin this source beside another file"
+        >
+          Split
+        </button>
+        <button id="noteBtn" data-icon="note" title="Add note to current line">
+          Add note
+        </button>
+      </div>
+      <div class="bar" id="bar" hidden>
+        <input
+          id="find"
+          enterkeyhint="next"
+          autocomplete="off"
+          maxlength="2048"
+          type="search"
+          aria-label="Find in file"
+          placeholder="Find in file"
+        />
+        <span id="count" aria-live="polite"></span
+        ><button id="prev" aria-label="Previous match">↑</button
+        ><button id="next" aria-label="Next match">↓</button
+        ><button id="close" aria-label="Close find">×</button>
+      </div>
+      <div id="panes">
+        <div id="primary">
+          <p id="message" role="status" hidden></p>
+          <div id="viewer" tabindex="0" aria-label="Source code">
+            <div id="space"></div>
+            <div id="rows"></div>
+          </div>
+          <div id="preview" hidden></div>
+        </div>
+        <div id="pin" hidden>
+          <div class="bar">
+            <span id="pinName"></span
+            ><button id="unpin" aria-label="Close split">×</button>
+          </div>
+          <div id="reference" tabindex="0">
+            <div id="pinSpace"></div>
+            <div id="pinRows"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+    <aside id="outline">
+      <section id="reviewAside" hidden></section>
+      <div class="section">
+        <h2>Outline</h2>
+        <span id="total"></span>
+      </div>
+      <input
+        type="search"
+        id="symbolFilter"
+        enterkeyhint="go"
+        autocomplete="off"
+        placeholder="Jump to symbol…"
+        aria-label="Filter symbols"
+      />
+      <nav id="symbols" aria-label="Outline"></nav>
+    </aside>
+    <footer>
+      <span id="fileCount"></span>
+      <button id="language" title="Copy file and line"></button>
+      <button id="state" title="Go to line"></button>
+      <button id="zoom" title="Reset zoom">100%</button>
+    </footer>
+    <span role="status" id="notice"></span>
+    <section popover id="commands" aria-label="Commands">
+      <div class="section">
+        <h2>Commands</h2>
+        <span id="access"><span id="readonly">Read only</span></span>
+      </div>
+      <div id="commandList"></div>
+    </section>
+    <dialog id="editor" aria-labelledby="editorTitle">
+      <div class="section">
+        <h2 id="editorTitle">Edit file</h2>
+        <button id="cancelEdit">Cancel</button
+        ><button class="action" id="saveBtn">Save</button>
+      </div>
+      <input
+        id="editPath"
+        enterkeyhint="next"
+        autocomplete="off"
+        placeholder="File path in workspace"
+        aria-label="File path"
+        maxlength="4096"
+        autocomplete="off"
+      />
+      <textarea
+        id="draft"
+        aria-label="File contents"
+        spellcheck="false"
+        autocorrect="off"
+        autocapitalize="off"
+        wrap="off"
+      ></textarea>
+      <p role="status" id="editStatus"></p>
+    </dialog>
+    <dialog id="dialog" aria-labelledby="heading">
+      <form id="form">
+        <div class="section">
+          <h2 id="heading"></h2>
+          <button type="button" id="dismiss" aria-label="Close">×</button>
+        </div>
+        <div id="body"></div>
+      </form>
+    </dialog>
+    <script id="initial" type="application/json">
+      LUMEN_INITIAL
+    </script>
+    <script>
+      /* reader.js */
+    </script>
+  </body>
+</html>

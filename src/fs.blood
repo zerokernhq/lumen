@@ -1,0 +1,139 @@
+namespace lumen
+
+pub struct Root { path: str, id: Option<std.sys.FileId> }
+
+pub fn windows_name(name: str) -> bool {
+    if name.contains(":") || name.ends_with(".") || name.ends_with(" ") { return false }
+    // DOS short names can alias a hidden or excluded directory.
+    if (try name.rfind("~")) is .Ok(tilde) {
+        if tilde + 1 < name.len() {
+            let next = name.byte(tilde + 1)
+            if next >= '0' && next <= '9' { return false }
+        }
+    }
+    let end = name.find(".") ?? name.len()
+    let stem = name[0..end].trim().ascii_lower_str()
+    if stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" || stem == "conin$" || stem == "conout$" { return false }
+    if stem.starts_with("com") || stem.starts_with("lpt") {
+        let digit = stem[3..stem.len()]
+        if (digit.len() == 1 && "0123456789".contains(digit)) || digit == "¹" || digit == "²" || digit == "³" { return false }
+    }
+    true
+}
+
+priv fn visible(name: str) -> bool {
+    if name.is_empty() || name.starts_with(".") || name.contains("\\") || name.contains("\0") { return false }
+    if std.os.target() is .Windows && !windows_name(name) { return false }
+    if std.os.target() is .Linux { return included(name) }
+    included(name.ascii_lower_str())
+}
+
+priv fn included(key: str) -> bool {
+    key != "node_modules" && key != "target" && key != "dist" && key != "__pycache__"
+}
+
+pub fn allowed(path: str) -> bool {
+    if path.is_empty() || path.len() > 4096 { return false }
+    let parts = path.split("/")
+    if parts.len() > 64 { return false }
+    for part in parts {
+        if !visible(part) { return false }
+    }
+    true
+}
+
+pub fn open_root(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.sys.IoError } {
+    try { std.os.DirFd.open_dir_nofollow(path)? } catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, path)
+    }
+}
+
+pub fn root_info(dir: std.os.DirFd) -> std.sys.Stat needs { std.os.Libc } fails { std.sys.IoError } {
+    try { std.sys.stat_meta(dir.borrow().fstat()?) } catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, "")
+    }
+}
+
+// Git accepts a working directory path. Linux procfs lets that path refer to
+// the still-open descriptor even if the workspace directory is renamed.
+pub fn root_path(path: str, fd: std.os.DirFd) -> str {
+    if std.os.target() is .Linux { "/proc/self/fd/${fd.raw_fd()}" } else { path.clone() }
+}
+
+pub fn root_matches(root: Root) -> bool needs { std.os.Libc } {
+    let .Ok(dir) = try checked_root(root) else { return false }
+    std.os.DirFd.close_quiet(move dir)
+    true
+}
+
+// The server keeps the original directory open, so its ID cannot be reused.
+// A separate handle gives each concurrent listing its own directory cursor.
+priv fn checked_root(root: Root) -> std.os.DirFd needs { std.os.Libc } fails { std.sys.IoError } {
+    let dir = if std.os.target() is .Linux {
+        try { std.os.DirFd.open_dir(root.path)? } catch {
+            std.os.Errno { code } => fail std.sys.io_of(code, root.path)
+        }
+    } else { open_root(root.path)? }
+    let info = try root_info(dir)
+    if info is .Ok(st) {
+        if st.file_id().is_some() && st.file_id() == root.id { return move dir }
+    }
+    std.os.DirFd.close_quiet(move dir)
+    fail std.sys.io_of(std.os.EACCES, root.path)
+}
+
+// Resolve exactly one component per system call, relative to the open
+// parent. No ancestor can be swapped for a link after it has been checked.
+priv fn descend(move dir: std.os.DirFd, path: str, start: u64) -> std.os.DirFd needs { std.os.Libc } fails { std.sys.IoError } {
+    let .Ok(offset) = try path[start..path.len()].find("/") else { return move dir }
+    let split = start + offset
+    defer std.os.DirFd.close_quiet(move dir)
+    let child = try { dir.open_dir_at_nofollow(path[start..split])? } catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, path)
+    }
+    descend(move child, path, split + 1)?
+}
+
+pub fn parent_dir(root: Root, path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.sys.IoError } {
+    if !allowed(path) { fail std.sys.io_of(std.os.EACCES, path) }
+    let dir = checked_root(root)?
+    descend(move dir, path, 0)?
+}
+
+pub fn open_file(root: Root, path: str) -> std.os.Fd needs { std.os.Libc } fails { std.sys.IoError } {
+    let dir = parent_dir(root, path)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let base = if (try path.rfind("/")) is .Ok(pos) { pos + 1 } else { 0 }
+    try {
+        dir.open_at_bytes(path[base..path.len()], std.sys.open_flags(.ReadNonBlockNoFollow), 0u32)?
+    } catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, path)
+    }
+}
+
+priv fn walk(dir: std.os.DirFd, prefix: str, depth: u64, mut paths: Vec<str>, mut budget: u64) needs { std.os.Libc } {
+    if depth >= 64 || budget == 0 { return }
+    let entries = dir.list_dir() ?? []
+    for entry in entries {
+        if budget == 0 { return }
+        budget -= 1
+        if !visible(entry.name) { continue }
+        let rel = "$prefix${entry.name}"
+        if rel.len() > 4096 { continue }
+        if entry.kind == .File {
+            paths.push(move rel)
+        } else if entry.kind == .Dir {
+            let child = try dir.open_dir_at_nofollow(entry.name)
+            if move child is .Ok(fd) {
+                defer std.os.DirFd.close_quiet(move fd)
+                walk(fd, "$rel/", depth + 1, mut paths, mut budget)
+            }
+        }
+    }
+}
+
+pub fn collect(root: Root, prefix: str, depth: u64, mut paths: Vec<str>, mut budget: u64) needs { std.os.Libc } {
+    let .Ok(dir) = try checked_root(root) else { return }
+    defer std.os.DirFd.close_quiet(move dir)
+    walk(dir, prefix, depth, mut paths, mut budget)
+}

@@ -1,0 +1,78 @@
+namespace lumen
+
+@derive(std.Json)
+priv struct Search { paths: Vec<str>, query: str, sensitive: bool, limit: u64, budget: u64 }
+
+@derive(std.Json)
+priv struct Hit { path: str, line: u64, snippet: str }
+
+@derive(std.Json)
+priv struct Batch { hits: Vec<Hit>, examined: u64, skipped: u64, bytes: u64 }
+
+priv fn scan(text: str, path: str, input: Search, mut hits: Vec<Hit>) {
+    let from: u64 = 0
+    let line: u64 = 1
+    while from < text.len() && hits.len() < input.limit {
+        let pos = if input.sensitive {
+            std.text.find_from(text, input.query, from) ?? text.len()
+        } else {
+            std.text.find_fold_from(text, input.query, from) ?? text.len()
+        }
+        if pos == text.len() { break }
+        line += std.text.count(text[from..pos], "\n")
+        let end = std.text.find_from(text, "\n", pos) ?? text.len()
+        let a = pos
+        while a > from && pos - a < 28 && text.byte(a - 1) != '\n' { a -= 1 }
+        while !std.text.is_char_boundary(text, a) { a += 1 }
+        let b = if end - a > 160 { a + 160 } else { end }
+        while !std.text.is_char_boundary(text, b) { b -= 1 }
+        hits.push(Hit { path: path.clone(), line, snippet: text[a..b].trim().clone() })
+        from = end + 1
+        line += 1
+    }
+}
+
+priv fn search_one(root: Root, path: str, input: Search, mut out: Batch)
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let fd = open_file(root, path)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    let left = input.budget - out.bytes
+    let cap = if left < 2097152 { left } else { 2097152 }
+    let info = std.sys.Fs.stat_fd(fd)?
+    if info.kind != .File || info.len > cap { return }
+    let data = std.sys.Fs.read_regular_bounded_fd(fd, cap)?
+    out.bytes += data.len()
+    if std.bytes.find_byte_opt(data.view_of(), 0).is_some() { return }
+    let .Ok(text) = try std.text.from_utf8_slice(data.view_of()) else { return }
+    scan(text, path, input, mut out.hits)
+    out.examined += 1
+}
+
+// Batches bound work between cancellation points. Glob and regex remain in
+// a disposable browser worker, so they cannot block the local server.
+pub fn search_response(root: Root, req: http.Request) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    let .Ok(input) = try std.json.decode<Search>(raw) else { return http.Response.status(400) }
+    if input.query.is_empty() || input.query.len() > 1024 || input.query.contains("\n") || input.query.contains("\r") ||
+        input.limit == 0 || input.limit > 200 || input.paths.len() > 32 || input.budget > 50331648 {
+        return http.Response.status(400)
+    }
+    let out = Batch { hits: [], examined: 0, skipped: 0, bytes: 0 }
+    for path in input.paths {
+        if !allowed(path) { return http.Response.status(400) }
+        if out.hits.len() >= input.limit || out.bytes >= 4194304 || out.bytes >= input.budget { break }
+        let before = out.examined
+        search_one(root, path, input, mut out) ?? ()
+        if out.examined == before { out.skipped += 1 }
+    }
+    http.Response.json(200, out)
+}
+
+test "literal search preserves line numbers and UTF-8 snippets" {
+    let input = Search { paths: [], query: "test", sensitive: false, limit: 3, budget: 1000 }
+    let hits: Vec<Hit> = []
+    scan("a\r\nTEST test\r\n\ncafé test", "a", input, mut hits)
+    assert hits.len() == 2
+    assert hits[0].line == 2 && hits[0].snippet == "TEST test"
+    assert hits[1].line == 4 && hits[1].snippet == "café test"
+}

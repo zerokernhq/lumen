@@ -1,0 +1,79 @@
+name: Lumen
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+            archive: tar.gz
+            cc: clang-18
+            sha: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+          - os: macos-15
+            platform: macos-arm64
+            archive: tar.gz
+            cc: clang
+            sha: d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
+          - os: windows-2025
+            platform: windows-x86_64
+            archive: zip
+            cc: clang.exe
+            sha: 99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      BLOOD_CC: ${{ matrix.cc }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install verified Blood toolchain
+        shell: python
+        run: |
+          import hashlib, os, pathlib, shutil, urllib.request
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          archive = root / "blood-0.0.26-${{ matrix.platform }}.${{ matrix.archive }}"
+          urllib.request.urlretrieve("https://github.com/anomalyco/blood/releases/download/v0.0.26/" + archive.name, archive)
+          if hashlib.sha256(archive.read_bytes()).hexdigest() != "${{ matrix.sha }}":
+              raise RuntimeError("Unexpected toolchain checksum")
+          dest = root / "toolchain"
+          shutil.unpack_archive(archive, dest)
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as paths:
+              print(dest / "bin" if os.name == "nt" else dest, file=paths)
+      - name: Build and test
+        if: runner.os != 'Windows'
+        run: make check
+      - name: Build and test on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+          python embed.py
+          blood build --release -o lumen.exe
+          blood check
+          blood lint
+          blood test
+          python -B -m unittest
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: runner.os == 'Linux'
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        if: runner.os == 'Linux'
+        with:
+          version: 12.30.1
+      - name: Test in Chrome
+        if: runner.os == 'Linux'
+        run: pnpm --package=playwright@1.66.0 dlx -c 'PW=$(dirname "$(command -v playwright)")/../playwright make browser'

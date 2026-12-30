@@ -1,0 +1,8 @@
+namespace lumen
+
+test "file edits require UTF-8 text without NULs and accept empty files" {
+    assert edit_text("")
+    assert edit_text("héllo\r\n")
+    assert !edit_text("a\0b")
+    assert !edit_text([0xff])
+}

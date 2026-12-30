@@ -1,0 +1,40 @@
+namespace lumen
+
+// Win64 FILE_RENAME_INFORMATION. The NT call accepts a directory handle
+// and one UTF-16 leaf, so no ancestor is resolved again during replacement.
+@repr(C)
+pub struct RenameInfo {
+    flags: u32,
+    root: u64,
+    size: u32,
+    name: [u16; 256]
+}
+
+@repr(C) @derive(Copy)
+pub struct IoStatus { status: u64, information: u64 }
+
+pub extern service WinEdit {
+    @target(os = "windows") fn reopen(file: u64, access: u32, share: u32, flags: u32) -> u64 = "ReOpenFile"
+    @target(os = "windows") fn close(file: u64) -> i32 = "CloseHandle"
+    @target(os = "windows") fn rename(file: u64, mut status: IoStatus, mut info: RenameInfo, size: u32, kind: u32) -> u32 = "NtSetInformationFile"
+}
+
+pub fn windows_publish(dir: std.os.DirFd, fd: std.os.Fd, leaf: str, replace: bool) -> bool needs { WinEdit } {
+    if std.os.target() is .Windows {
+        let .Some(wide) = std.sys.win_nt_rel_wide(leaf) else { return false }
+        if wide.len() == 0 || wide.len() > 255 { return false }
+        // Both borrowed descriptors are owned by publish through this call.
+        let root = std.os.with_win32_handle<u64>(dir.borrow(), |h: u64| -> u64 { h }) ?? 0
+        let file = std.os.with_win32_handle<u64>(fd.borrow(), |h: u64| -> u64 { h }) ?? 0
+        if root == 0 || file == 0 { return false }
+        // Reopen the staging file with DELETE access and shared read/write/delete.
+        let reopened = WinEdit.reopen(file, 0x10000, 7, 0)
+        if reopened == std.os.WIN_INVALID_HANDLE { return false }
+        defer { let _ = WinEdit.close(reopened) }
+        let info = RenameInfo { flags: if replace { 1u32 } else { 0u32 }, root, size: wide.len().to_u32() * 2, name: [0u16; 256] }
+        for i in 0..wide.len() { info.name[i] = wide[i] }
+        let ios = IoStatus { status: 0, information: 0 }
+        return WinEdit.rename(reopened, mut ios, mut info, 536, 10) == 0
+    }
+    false
+}

@@ -1,0 +1,25 @@
+namespace lumen
+
+test "reject path traversal and non-portable Windows aliases" {
+    assert allowed("src/work 1/café.md")
+    for path in ["", "/absolute", "a/", "a//b", "a/../b", ".git/config", "a\\file", "a\0file", "node_modules/pkg", "target/code", "dist/docs"] {
+        assert !allowed(path)
+    }
+    for part in ["C:", "test:ads", "tail.", "tail ", "CoN.txt", "lpt9", "NUL", "AUX.js", "com1", "conin$", "GIT~1", "ENV~1.TXT", "COM².log"] {
+        assert !windows_name(part)
+    }
+    assert windows_name("complex.ts")
+}
+
+test "directory identity must be available and match before listing" {
+    provide { std.os.Libc } {
+        let dir = open_root(".")?
+        defer std.os.DirFd.close_quiet(move dir)
+        let info = root_info(dir)?
+        let root = Root { path: root_path(".", dir), id: info.file_id() }
+        assert root_matches(root)
+        assert !root_matches(Root { path: root.path.clone(), id: .None })
+        let wrong = std.sys.FileId { dev: info.dev, low: info.inode ^ 1, high: info.inode_hi }
+        assert !root_matches(Root { path: root.path, id: .Some(wrong) })
+    }
+}

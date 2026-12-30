@@ -1,0 +1,175 @@
+.lv-article,
+.lv-data,
+.lv-image {
+  color: var(--fg);
+  white-space: normal;
+  font:
+    15px/1.65 system-ui,
+    sans-serif;
+}
+.lv-article {
+  max-width: 850px;
+  margin: auto;
+  padding: clamp(16px, 4vw, 46px);
+  overflow-wrap: anywhere;
+}
+.lv-article :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 650;
+  line-height: 1.25;
+  text-transform: none;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  margin: 1.4em 0 0.6em;
+  padding: 0;
+}
+.lv-article h1 {
+  font-size: 2em;
+}
+.lv-article h2 {
+  font-size: 1.5em;
+}
+.lv-article :first-child {
+  margin-top: 0;
+}
+.lv-article blockquote {
+  margin: 0.75em 0;
+  padding: 0.3em 1em;
+  border-left: 3px solid var(--accent);
+  color: var(--muted);
+}
+.lv-article :is(pre, code) {
+  background: var(--soft);
+  color: inherit;
+  border-radius: 5px;
+  font: 0.92em/1.6 var(--mono, monospace);
+}
+.lv-article code {
+  padding: 2px 5px;
+}
+.lv-article pre {
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--edge);
+}
+.lv-article pre code {
+  padding: 0;
+  font-size: inherit;
+  white-space: pre;
+}
+.lv-article pre button {
+  float: right;
+  font: 12px system-ui;
+  color: var(--accent);
+}
+.lv-article input[type="checkbox"] {
+  width: auto;
+  margin: 0 8px 0 0;
+  accent-color: var(--accent);
+}
+.lv-article hr {
+  border: 0;
+  border-top: 1px solid var(--edge);
+}
+.lv-table {
+  overflow: auto;
+}
+.lv-data table,
+.lv-table table {
+  border-spacing: 0;
+  text-align: left;
+  font-size: 14px;
+}
+.lv-data table {
+  min-width: 100%;
+  font: 13px/1.5 var(--mono, monospace);
+}
+.lv-data :is(th, td),
+.lv-table :is(th, td) {
+  border-right: 1px solid var(--edge);
+  border-bottom: 1px solid var(--edge);
+  padding: 7px 14px;
+  max-width: 48ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.lv-data th,
+.lv-table th,
+.lv-data tr:hover {
+  background: var(--soft);
+}
+.lv-data tr:first-child th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.lv-data th:first-child {
+  position: sticky;
+  left: 0;
+  user-select: none;
+  color: var(--muted);
+  font-weight: 400;
+  text-align: right;
+  width: 5ch;
+}
+.lv-data tr:first-child th:first-child {
+  z-index: 2;
+}
+.lv-data .lv-missing {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--soft) 0 4px,
+    transparent 4px 8px
+  );
+}
+.lv-image {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.lv-tools {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  border-bottom: 1px solid var(--edge);
+}
+.lv-tools span {
+  margin-left: auto;
+  color: var(--muted);
+}
+.lv-stage {
+  flex: 1;
+  display: flex;
+  overflow: auto;
+  cursor: grab;
+  background: repeating-conic-gradient(var(--soft) 0 25%, var(--bg) 0 50%)
+    0/20px 20px;
+}
+.lv-stage[data-bg="1"] {
+  background: #151518;
+}
+.lv-stage[data-bg="2"] {
+  background: #fff;
+}
+.lv-stage:active {
+  cursor: grabbing;
+}
+.lv-stage img {
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
+  flex: none;
+  object-fit: contain;
+  user-select: none;
+}
+.lv-article strong {
+  display: inline;
+  letter-spacing: inherit;
+  font-size: inherit;
+}
+.lv-article strong::before {
+  content: none;
+}

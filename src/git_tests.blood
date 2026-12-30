@@ -1,0 +1,50 @@
+namespace lumen
+
+test "Git status retains spaces and embedded newlines, filters hidden paths" {
+    let data = parse_status("## main...origin/main [ahead 1]\0 M src/a b.blood\0?? x\ny\0D  gone\0?? .env\0")
+    assert data.branch == "main"
+    assert data.files.len() == 3
+    assert data.files[0].path == "src/a b.blood"
+    assert data.files[0].status == "M"
+    assert data.files[1].path == "x\ny"
+    assert data.files[1].status == "?"
+    assert data.files[2].status == "D"
+    assert !data.files[0].staged && data.files[0].unstaged
+    assert !data.files[1].staged && data.files[1].unstaged
+    assert data.files[2].staged && !data.files[2].unstaged
+}
+
+test "Git status handles an unborn branch and staged plus unstaged changes" {
+    let data = parse_status("## No commits yet on dev\0AM readme\0")
+    assert data.branch == "dev"
+    assert data.files[0].status == "AM"
+    assert data.files[0].staged && data.files[0].unstaged
+}
+
+test "Git accepts only bounded plain ref names or hexadecimal IDs" {
+    for name in ["main", "HEAD", "refs/heads/feature/fix-2", "v1.2.3", "ae787007", "my_branch"] {
+        assert valid_ref(name)
+    }
+    for name in ["", "-bad", "a..b", ".git", "a/.hidden", "a:b", "x@{1}", "a/~", "x^", ":/text", "x//y", "x/", "bad.lock", "a b", "main\n"] {
+        assert !valid_ref(name)
+    }
+}
+
+test "Git comparison keeps paths distinct from status records" {
+    let changes = parse_comparison("main", "A\0foo bar\0M\0.env\0D\0dir/a\nb\0")
+    assert changes.branch == "main"
+    assert changes.files.len() == 2
+    assert changes.files[0].status == "A"
+    assert changes.files[0].path == "foo bar"
+    assert changes.files[1].status == "D"
+    assert changes.files[1].path == "dir/a\nb"
+}
+
+test "Git commits use NUL delimiters and preserve subject and author fields" {
+    let items = parse_commits("abc\0A B\02026-10-01\0fix | whitespace\0def\0C\02026-09-01\0\0")
+    assert items.len() == 2
+    assert items[0].author == "A B"
+    assert items[0].subject == "fix | whitespace"
+    assert items[1].date == "2026-09-01"
+    assert items[1].subject == ""
+}

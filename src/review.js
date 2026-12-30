@@ -1,0 +1,694 @@
+"use strict";
+let reviewing = false;
+let comparison = "",
+  inspection = 0;
+async function git(op, path, ref = "") {
+  const params = new URLSearchParams({ op });
+  if (path) params.set("path", path);
+  if (ref) params.set("base", ref);
+  const response = await fetch("/api/git?" + params);
+  if (!response.ok) throw Error((await response.text()) || "Git unavailable");
+  return ["status", "compare", "review", "commits", "ahead"].includes(op)
+    ? response.json()
+    : response.text();
+}
+async function inspectGit(op, path, commit = "") {
+  const selected = request,
+    seq = ++inspection;
+  try {
+    const isPatch = op === "diff" || op === "reviewDiff" || op === "commit";
+    const text = await git(op, path, commit || (isPatch ? comparison : ""));
+    if (isPatch) {
+      styles("diff");
+      await load("diff");
+    }
+    if (selected !== request || mode !== "gitBtn" || seq !== inspection) return;
+    panels();
+    const target = $("preview");
+    message("");
+    target.replaceChildren();
+    target.hidden = false;
+    target.scrollTop = 0;
+    viewer.hidden = true;
+    drawMap();
+    $("previewBtn").hidden = false;
+    $("previewBtn").textContent = "Source";
+    $("bar").hidden = true;
+    if (isPatch) {
+      window.renderDiff(
+        target,
+        text,
+        path || commit.slice(0, 12),
+        op === "commit" ? null : (line) => openFile(path, line, true),
+      );
+    } else {
+      const pre = element("pre", "", "diff");
+      pre.textContent = text.split("\n", 10000).join("\n");
+      target.append(
+        element("p", op + " · " + (path || "HEAD") + " · first 10,000 lines"),
+        pre,
+      );
+    }
+  } catch (err) {
+    notify(err.message);
+  }
+}
+async function commits(ahead = false, base = "") {
+  const token = (gitRequest = {});
+  results.replaceChildren();
+  try {
+    const entries = await git(ahead ? "ahead" : "commits", null, base);
+    if (mode !== "gitBtn" || token !== gitRequest) return;
+    results.replaceChildren(button("Back to changes", showGit));
+    for (const entry of entries) {
+      const b = button(entry.subject || entry.id.slice(0, 10), () =>
+        inspectGit("commit", null, entry.id),
+      );
+      b.append(
+        element(
+          "small",
+          entry.id.slice(0, 8) + " · " + entry.author + " · " + entry.date,
+        ),
+      );
+      results.append(b);
+    }
+    if (!entries.length) results.append(element("p", "No commits yet"));
+  } catch (e) {
+    if (mode === "gitBtn" && token === gitRequest)
+      results.replaceChildren(
+        button("Back to changes", showGit),
+        element("p", e.message),
+      );
+  }
+}
+async function updateStage(path, op, btn) {
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/stage?" + new URLSearchParams({ op, path }), {
+      method: "POST",
+      headers: { "X-Lumen": "1", "X-Workspace": workspace },
+    });
+    if (!res.ok) throw Error((await res.text()) || "Index change refused");
+    notify(op === "stage" ? "File staged" : "File unstaged");
+    if (mode === "gitBtn") showGit();
+  } catch (e) {
+    notify(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+async function reviewChanges() {
+  if (document.body.classList.contains("reviewing")) {
+    if (mode === "gitBtn" && returnToPatch) returnToPatch();
+    return;
+  }
+  results.replaceChildren();
+  if (!gitEnabled) {
+    results.append(
+      element(
+        "p",
+        "Open a GitHub pull request, GitLab merge request or local patch. To inspect a trusted checkout, start Lumen with --git.",
+      ),
+    );
+    return;
+  }
+  const token = (gitRequest = {});
+  results.replaceChildren();
+  try {
+    const status = await git(
+      comparison ? (reviewing ? "review" : "compare") : "status",
+      null,
+      comparison,
+    );
+    if (gitRequest !== token || mode !== "gitBtn") return;
+    changes = new Map(status.files.map((f) => [f.path, f.status]));
+    tabBar();
+    const ref = element("input", "");
+    ref.placeholder = "Compare with branch or tag";
+    ref.setAttribute("aria-label", "Compare with");
+    ref.value = comparison;
+    const refs = element("datalist", "");
+    refs.id = "refs";
+    ref.setAttribute("list", "refs");
+    ref.onfocus = async () => {
+      if (refs.children.length) return;
+      try {
+        for (const branch of (await git("refs"))
+          .trim()
+          .split("\n")
+          .slice(0, 500))
+          refs.append(new Option(branch, branch));
+      } catch {
+        notify("No local branches available");
+      }
+    };
+    const compare = (review = false) => {
+      reviewing = review;
+      if (review && !ref.value.trim()) {
+        ref.focus();
+        notify("Choose a base branch first");
+        return;
+      }
+      comparison = ref.value.trim();
+      showGit();
+    };
+    ref.onkeydown = (e) => {
+      if (!e.isComposing && e.key === "Enter") compare();
+    };
+    const prefer = element("input", "");
+    prefer.type = "checkbox";
+    prefer.checked = read("sourceFirst", false);
+    prefer.onchange = () => write("sourceFirst", prefer.checked);
+    const label = element("label", "");
+    label.append(prefer, " Open source first");
+    results.replaceChildren(
+      ref,
+      refs,
+      button("Compare working tree", () => compare()),
+      button("Review branch from merge base", () => compare(true)),
+      button(comparison ? "Reset to HEAD" : "Refresh changes", () => {
+        comparison = "";
+        showGit();
+      }),
+      button("Commit history", () => commits()),
+      button("Commits ahead of base", () => commits(true, ref.value.trim())),
+      button("Blame active file", () => inspectGit("blame", file)),
+      element(
+        "p",
+        (reviewing && comparison ? "Branch since " : "") +
+          status.branch +
+          " · " +
+          changes.size +
+          " changes",
+      ),
+      label,
+    );
+    const list = status.files;
+    let at = 0;
+    function more() {
+      for (const { path, status, staged, unstaged } of list.slice(
+        at,
+        at + 150,
+      )) {
+        const source = () => openFile(path, 1, true);
+        const diff = () =>
+          inspectGit(reviewing && comparison ? "reviewDiff" : "diff", path);
+        results.append(
+          button((staged ? "Staged · " : "") + status + "  " + path, () =>
+            status === "?" || (prefer.checked && !status.includes("D"))
+              ? source()
+              : diff(),
+          ),
+        );
+        if (!status.includes("D") && status !== "?") {
+          const other = button("Switch view", () =>
+            prefer.checked ? diff() : source(),
+          );
+          other.textContent = prefer.checked ? "View diff" : "View source";
+          prefer.addEventListener(
+            "change",
+            () =>
+              (other.textContent = prefer.checked
+                ? "View diff"
+                : "View source"),
+          );
+          results.append(other);
+        }
+        if (editable && !comparison) {
+          const controls = element("div", "", "index-actions");
+          for (const op of ["stage", "unstage"].filter((key) =>
+            key === "stage" ? unstaged : staged,
+          )) {
+            const b = button(op === "stage" ? "Stage" : "Unstage", () =>
+              updateStage(path, op, b),
+            );
+            b.title = b.textContent + " " + path;
+            controls.append(b);
+          }
+          results.append(controls);
+        }
+      }
+      at += 150;
+      if (at < list.length) {
+        const next = button("More changes", () => {
+          next.remove();
+          more();
+        });
+        results.append(next);
+      }
+    }
+    more();
+  } catch (err) {
+    if (gitRequest !== token || mode !== "gitBtn") return;
+    results.replaceChildren(
+      element("p", err.message),
+      button("Retry with HEAD", () => {
+        comparison = "";
+        showGit();
+      }),
+    );
+  }
+}
+
+$("linkBtn").prepend(glyph("git-pull-request", 16));
+$("patchBtn").prepend(glyph("file-code", 16));
+$("patchBtn").onclick = () => $("patchInput").click();
+$("patchInput").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  if (file.size > 4194304) return notify("Patch exceeds 4 MiB");
+  await openPatch(file.name, () => file.text());
+};
+$("pullBtn").onclick = () => openPatch(pullURL, readPatch, readReviewTitle());
+
+async function openPatch(label, readPatch, titleRequest) {
+  const token = (gitRequest = {}),
+    selected = request;
+  inspection++;
+  const finish = busy();
+  try {
+    const text = await readPatch();
+    if (!text.trim()) return notify("This review has no file changes");
+    if (!/^diff --git |^@@ -/m.test(text) || text.includes("\0"))
+      throw Error("Select a UTF-8 unified diff");
+    const patches = text
+      .split(/^(?=diff --git )/m)
+      .filter((part) => part.startsWith("diff --git ") || /^@@ -/m.test(part));
+    if (patches.length > 2500) throw Error("Limit the patch to 2,500 files");
+    styles("diff");
+    const [, fingerprint] = await Promise.all([
+      load("diff"),
+      crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+    ]);
+    if (mode !== "gitBtn" || gitRequest !== token || selected !== request)
+      return;
+    const key =
+      workspace +
+      ":review:" +
+      label +
+      ":" +
+      Array.from(new Uint8Array(fingerprint)).join("-");
+    const saved = read(key, {});
+    const checked = new Set(saved.checked || []);
+    let active = saved.active || 0;
+    const paths = patches.map((patch, i) => {
+      const path =
+        (/^\+\+\+ b\/(.+)$/m.exec(patch) ||
+          /^--- a\/(.+)$/m.exec(patch) ||
+          /^diff --git .+ b\/(.+)$/m.exec(patch))?.[1]?.trim() ||
+        "Patch " + (i + 1);
+      let add = 0,
+        del = 0,
+        body = false;
+      for (const line of patch.split("\n")) {
+        if (line.startsWith("@@ ")) body = true;
+        else if (body && line[0] === "+") add++;
+        else if (body && line[0] === "-") del++;
+      }
+      return { path, add, del };
+    });
+    const list = document.createDocumentFragment();
+    const count = element("output", "");
+    const meter = document.createElement("progress");
+    meter.max = paths.length;
+    meter.setAttribute("aria-label", "Review progress");
+    const filterFiles = element("input", "");
+    filterFiles.placeholder = "Filter changed files";
+    filterFiles.type = "search";
+    filterFiles.enterKeyHint = "done";
+    filterFiles.setAttribute("aria-label", "Filter changed files");
+    const next = button("Next unreviewed", () => {
+      const i = paths.findIndex(
+        (_, n) => !checked.has((active + 1 + n) % paths.length),
+      );
+      if (i >= 0) {
+        filterFiles.value = "";
+        filterFiles.oninput();
+        choices[(active + 1 + i) % paths.length].click();
+      }
+    });
+    next.prepend(glyph("arrow-down", 16));
+    next.className = "nextFile";
+    const choices = [],
+      boxes = [];
+    const stats = (items) => {
+      const node = element("span", "", "totals");
+      node.append(
+        element("span", "+" + items.reduce((n, f) => n + f.add, 0), "pluses"),
+        element("span", "−" + items.reduce((n, f) => n + f.del, 0), "minuses"),
+      );
+      return node;
+    };
+    const headline = $("reviewHead");
+    const hosted = !!titleRequest;
+    const gitlab = hosted && label.startsWith("https://gitlab.com/");
+    const provider = hosted
+      ? gitlab
+        ? "GitLab merge request"
+        : "GitHub pull request"
+      : "Local patch";
+    const parts = hosted ? new URL(label).pathname.slice(1).split("/") : [];
+    const project = hosted ? parts.slice(0, gitlab ? -3 : -2).join("/") : label;
+    const ref = hosted ? (gitlab ? "!" : "#") + parts.at(-1) : "";
+    const meta = element("div", "", "changeSource");
+    meta.append(element("small", provider));
+    const title = element("span", project);
+    title.dir = "auto";
+    const details = button("", () => {
+      const body = modal("Review details");
+      const full = element("h3", title.textContent);
+      full.dir = "auto";
+      body.append(full);
+      if (hosted) body.append(meta.querySelector("a").cloneNode(true));
+      body.append(
+        element("p", "Current file"),
+        element("code", paths[active].path),
+      );
+      body.scrollTop = 0;
+    });
+    details.className = "changeTitle";
+    details.setAttribute("aria-haspopup", "dialog");
+    details.append(title, glyph("caret-right", 15));
+    if (hosted) {
+      const link = element("a", "");
+      link.title = label;
+      link.href = label;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      const repo = element("span", project);
+      repo.hidden = true;
+      link.append(repo, element("b", ref), glyph("arrow-square-out", 13));
+      meta.append(link);
+      titleRequest.then((value) => {
+        if (typeof value === "string" && value.trim()) {
+          title.textContent = value;
+          repo.hidden = false;
+        }
+      });
+    }
+    const exit = button("Close review", () => {
+      sourceView();
+      if (!file) openDefaultFile();
+      render(true);
+      if (mode === "notesBtn") showNotes();
+      else if (mode === "gitBtn") showGit();
+    });
+    exit.className = "closeReview";
+    exit.setAttribute("aria-label", "Close review");
+    exit.replaceChildren(glyph("x", 18));
+    headline.replaceChildren(
+      glyph("git-pull-request", 23),
+      meta,
+      details,
+      stats(paths),
+      exit,
+    );
+    const summary = element("div", "", "progressLabel");
+    summary.append(count, next);
+    list.append(summary, meter, filterFiles);
+    function persist() {
+      count.textContent = checked.size + " of " + paths.length + " reviewed";
+      meter.value = checked.size;
+      next.disabled = checked.size === paths.length;
+      if (next.disabled) next.lastChild.textContent = "All reviewed";
+      else next.lastChild.textContent = "Next unreviewed";
+      write(key, { checked: [...checked], active });
+    }
+    filterFiles.oninput = () => {
+      for (const [i, choice] of choices.entries())
+        choice.parentNode.hidden = !paths[i].path
+          .toLowerCase()
+          .includes(filterFiles.value.toLowerCase());
+    };
+    const aside = $("reviewAside");
+    function discussion() {
+      const currentNotes = notes.filter((n) => n.patch === label);
+      const heading = element("div", "", "section");
+      heading.append(
+        element("h2", "Review notes"),
+        element("span", String(currentNotes.length)),
+      );
+      aside.replaceChildren(heading);
+      if (!currentNotes.length)
+        aside.append(
+          element(
+            "p",
+            "Select a line number in the diff to leave a private note.",
+          ),
+        );
+      for (const note of currentNotes) {
+        const node = button("", () => {
+          const i = paths.findIndex((f) => f.path === note.path);
+          if (i >= 0) choices[i].click();
+          editNote(note);
+        });
+        node.className = "reviewNote";
+        node.append(
+          element(
+            "small",
+            (note.resolved
+              ? "Resolved · "
+              : fixLabel(note)
+                ? fixLabel(note) + " · "
+                : "") +
+              base(note.path) +
+              " " +
+              (note.removed ? "−" : "+") +
+              note.line,
+          ),
+          element("span", note.text),
+        );
+        aside.append(node);
+      }
+      if (currentNotes.length) {
+        const download = button("Export review", () =>
+          downloadNotes(currentNotes),
+        );
+        download.prepend(glyph("export", 16));
+        aside.append(download);
+      }
+    }
+    const show = (i) => {
+      panels();
+      message("");
+      active = i;
+      persist();
+      document.body.classList.add("reviewing");
+      $("outlineBtn").title = "Toggle review notes";
+      $("outlineBtn").setAttribute("aria-label", "Toggle review notes");
+      $("preview").hidden = headline.hidden = aside.hidden = false;
+      viewer.hidden = $("bar").hidden = true;
+      drawMap();
+      results.querySelector("[aria-current]")?.removeAttribute("aria-current");
+      choices[i].setAttribute("aria-current", "page");
+      if (!mobile.matches) choices[i].scrollIntoView({ block: "nearest" });
+      const path = paths[i].path;
+      const existing = (line, removed) =>
+        notes.find(
+          (n) =>
+            n.patch === label &&
+            n.path === path &&
+            n.line === line &&
+            !!n.removed === removed,
+        );
+      const annotate = (line, context, removed = false) =>
+        editNote(
+          existing(line, removed) || {
+            path,
+            line,
+            text: "",
+            patch: label,
+            removed,
+          },
+          context,
+        );
+      const markNotes = () => {
+        for (const node of $("preview").querySelectorAll("[data-diff-line]")) {
+          const note = existing(
+            +node.dataset.diffLine,
+            node.hasAttribute("data-removed"),
+          );
+          node.classList.toggle("annotated", !!note && !note.resolved);
+          node.title = note?.text || node.getAttribute("aria-label");
+        }
+      };
+      refreshReview = () => {
+        discussion();
+        markNotes();
+      };
+      discussion();
+      window.renderDiff(
+        $("preview"),
+        patches[i],
+        path,
+        annotate,
+        "Add review note on line ",
+        (line, context) => annotate(line, context, true),
+        markNotes,
+      );
+      const done = button("", () => boxes[i].click());
+      done.className = "markFile";
+      const sync = () => {
+        done.replaceChildren(
+          glyph(checked.has(i) ? "check" : "check-square", 16),
+          checked.has(i) ? "Reviewed" : "Mark reviewed",
+        );
+        done.setAttribute("aria-pressed", checked.has(i));
+      };
+      boxes[i].onchange = () => {
+        if (boxes[i].checked) checked.add(i);
+        else checked.delete(i);
+        sync();
+        persist();
+      };
+      sync();
+      $("preview").querySelector(".ld-tools").append(done);
+    };
+    for (const [i, part] of paths.entries()) {
+      const row = element("div", "", "patch-row");
+      const viewed = element("input", "");
+      viewed.type = "checkbox";
+      viewed.checked = checked.has(i);
+      viewed.setAttribute("aria-label", "Mark reviewed " + part.path);
+      viewed.onchange = () => {
+        if (viewed.checked) checked.add(i);
+        else checked.delete(i);
+        persist();
+      };
+      const choice = button("", () => show(i));
+      choice.title = part.path;
+      const fileName = base(part.path);
+      const pathLabel = element("span", "", "changedPath");
+      pathLabel.append(element("span", fileName));
+      if (fileName !== part.path)
+        pathLabel.append(
+          element("small", part.path.slice(0, -fileName.length)),
+        );
+      choice.setAttribute("aria-label", part.path);
+      choice.append(pathLabel, stats([part]));
+      boxes.push(viewed);
+      choices.push(choice);
+      row.append(viewed, choice);
+      list.append(row);
+    }
+    const contents = Array.from(list.childNodes);
+    returnToPatch = () => results.replaceChildren(...contents);
+    returnToPatch();
+    show(active < paths.length ? active : 0);
+  } catch (e) {
+    notify(e.message);
+  } finally {
+    finish();
+  }
+}
+async function readReview(response, limitMiB) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let text = "",
+    size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.length;
+    if (size > limitMiB * 1048576) {
+      await reader.cancel();
+      throw Error("Response exceeds " + limitMiB + " MiB");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+$("linkBtn").onclick = () => {
+  const body = modal("Open a review");
+  const link = element("input", "");
+  link.type = "url";
+  link.enterKeyHint = "go";
+  link.autocomplete = "off";
+  link.placeholder = "GitHub PR or GitLab MR URL";
+  link.setAttribute("aria-label", "Review URL");
+  link.required = true;
+  link.maxLength = 1024;
+  const help = element(
+    "p",
+    "Paste a public link. Your browser requests the diff and review details without credentials.",
+  );
+  const error = element("p", "");
+  error.setAttribute("role", "alert");
+  const submit = element("button", "Open diff", "action");
+  const details = element("details", "");
+  details.append(
+    element("summary", "Private repository?"),
+    element(
+      "p",
+      "Start Lumen with your authenticated gh or glab CLI. The title and patch are visible to other local users.",
+    ),
+    element(
+      "pre",
+      "lumen . 7878 --pr=GITHUB_URL\nlumen . 7878 --mr=GITLAB_URL",
+    ),
+  );
+  body.append(help, link, error, submit, details);
+  link.focus();
+  const abort = new AbortController();
+  const cancel = () => abort.abort();
+  $("dialog").addEventListener("close", cancel, { once: true });
+  $("form").onsubmit = async (e) => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    const url = link.value.trim().split(/[?#]/, 1)[0].replace(/\/$/, "");
+    submit.disabled = link.readOnly = true;
+    submit.setAttribute("aria-busy", "true");
+    error.textContent = "";
+    try {
+      const check = await fetch("/api/review-url?url=" + encode(url), {
+        signal: abort.signal,
+      });
+      if (!check.ok)
+        throw Error(
+          "Use a GitHub pull request or GitLab.com merge request link.",
+        );
+      const target = await check.text();
+      const options = {
+        credentials: "omit",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15000)]),
+      };
+      const title = fetch(target.replace(/\/raw_diffs$/, ""), {
+        ...options,
+        headers: { Accept: "application/json" },
+      })
+        .then(async (response) => {
+          if (!response.ok) return "";
+          return JSON.parse(await readReview(response, 1)).title;
+        })
+        .catch(() => "");
+      const response = await fetch(target, {
+        ...options,
+        headers: target.startsWith("https://api.github.com/")
+          ? { Accept: "application/vnd.github.diff" }
+          : {},
+      });
+      if (!response.ok)
+        throw Error(
+          "Diff unavailable. Check access or use the CLI for private reviews.",
+        );
+      const text = await readReview(response, 4);
+      if (!text.startsWith("diff --git "))
+        throw Error("No unified diff available for this review.");
+      if (abort.signal.aborted) return;
+      $("dialog").removeEventListener("close", cancel);
+      $("dialog").close();
+      await openPatch(url, () => text, title);
+    } catch (e) {
+      if (!abort.signal.aborted)
+        error.textContent =
+          e.name === "TimeoutError"
+            ? "Request timed out. Try again."
+            : e.message;
+    } finally {
+      submit.disabled = link.readOnly = false;
+      submit.removeAttribute("aria-busy");
+    }
+  };
+};

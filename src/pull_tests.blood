@@ -1,0 +1,54 @@
+namespace lumen
+
+test "Pull URL accepts only a canonical GitHub PR" {
+    assert pull_endpoint("https://github.com/demo-team/.github/pull/42") is .Some(endpoint) &&
+        endpoint == "repos/demo-team/.github/pulls/42"
+    for url in [
+        "", "http://github.com/a/b/pull/1", "https://github.com@other/a/b/pull/1",
+        "https://github.com/a/b/issues/123", "https://github.com/a/b/pull/001",
+        "https://github.com/a/b/pull/0", "https://github.com/a/b/pull/1/files",
+        "https://github.com/a/b/pull/1?query", "https://github.com/a/b/pull/1#part",
+        "https://github.com/a/../pull/1", "https://github.com/a/p%2Fq/pull/1",
+        "https://github.com/a/b/pull/12\n", "https://github.com/-a/b/pull/1",
+        "https://github.com/a/b/pull/18446744073709551616"
+    ] {
+        assert pull_endpoint(url).is_none()
+    }
+}
+
+test "Pull fetch checks the executable and handles a denied process without leaking details" {
+    provide { std.sys.Env.Test, std.sys.Process.Test } {
+        let url = "https://github.com/demo/test/pull/1"
+        assert pull_patch(url) is .Err(msg) && msg.starts_with("GitHub CLI unavailable")
+        std.sys.Env.Test.set("LUMEN_GH", "relative/gh")
+        assert pull_patch(url) is .Err(msg) && msg.starts_with("LUMEN_GH")
+    }
+}
+
+test "Pull URL encodes GitLab projects including nested namespaces" {
+    assert pull_endpoint("https://gitlab.com/team/repo/-/merge_requests/7") is .Some(path) &&
+        path == "projects/team%2Frepo/merge_requests/7/raw_diffs"
+    assert pull_endpoint("https://gitlab.com/acme/group-2/sub_group/dot.repo/-/merge_requests/12") is .Some(path) &&
+        path == "projects/acme%2Fgroup-2%2Fsub_group%2Fdot.repo/merge_requests/12/raw_diffs"
+    for url in [
+        "http://gitlab.com/team/repo/-/merge_requests/7",
+        "https://gitlab.com.other/team/repo/-/merge_requests/7",
+        "https://gitlab.com@other/team/repo/-/merge_requests/7",
+        "https://gitlab.com/project/-/merge_requests/7",
+        "https://gitlab.com/team//repo/-/merge_requests/7",
+        "https://gitlab.com/team/../repo/-/merge_requests/7",
+        "https://gitlab.com/team%2Fgroup/repo/-/merge_requests/7",
+        "https://gitlab.com/team/:fullpath/-/merge_requests/7",
+        "https://gitlab.com/team/repo/-/issues/7",
+        "https://gitlab.com/team/repo/merge_requests/7",
+        "https://gitlab.com/team/repo/-/merge_requests/0",
+        "https://gitlab.com/team/repo/-/merge_requests/7?query",
+        "https://gitlab.com/team/repo/-/merge_requests/7/diffs"
+    ] {
+        assert pull_endpoint(url).is_none()
+    }
+    provide { std.sys.Env.Test, std.sys.Process.Test } {
+        std.sys.Env.Test.set("LUMEN_GLAB", "relative/glab")
+        assert pull_patch("https://gitlab.com/team/repo/-/merge_requests/7") is .Err(msg) && msg.starts_with("LUMEN_GLAB")
+    }
+}

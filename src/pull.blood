@@ -1,0 +1,142 @@
+namespace lumen
+
+priv fn project_name(value: str, owner: bool) -> bool {
+    if value.is_empty() || value == "." || value == ".." || value.len() > 100 { return false }
+    if owner && (value.len() > 39 || value.starts_with("-") || value.ends_with("-") || value.contains("--")) { return false }
+    for c in value.chars() {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' { continue }
+        if owner || (c != '_' && c != '.') { return false }
+    }
+    true
+}
+
+pub fn pull_endpoint(url: str) -> Option<str> {
+    if url.len() > 1024 { return .None }
+    if (try std.text.strip_prefix(url, "https://gitlab.com/")) is .Ok(path) {
+        let parts = path.split("/")
+        let n = parts.len()
+        if n < 5 || parts[n - 3] != "-" || parts[n - 2] != "merge_requests" { return .None }
+        let number = std.num.parse_u64(parts[n - 1]) ?? 0
+        if number == 0 || "$number" != parts[n - 1] { return .None }
+        let project = ""
+        for i in 0u64..n - 3 {
+            let name = parts[i]
+            if !project_name(name, false) || name.starts_with("-") || name.ends_with(".git") || name.ends_with(".atom") { return .None }
+            // GitLab expects a single URL-encoded project ID. Slashes are the
+            // only reserved characters after validating each path component.
+            if i > 0 { project = "$project%2F" }
+            project = "$project$name"
+        }
+        return .Some("projects/$project/merge_requests/$number/raw_diffs")
+    }
+    let .Ok(path) = try std.text.strip_prefix(url, "https://github.com/") else { return .None }
+    let parts = path.split("/")
+    if parts.len() != 4 || parts[2] != "pull" || !project_name(parts[0], true) || !project_name(parts[1], false) { return .None }
+    let number = std.num.parse_u64(parts[3]) ?? 0
+    if number == 0 || "$number" != parts[3] { return .None }
+    .Some("repos/${parts[0]}/${parts[1]}/pulls/$number")
+}
+
+priv fn review_command(url: str, metadata: bool) -> Result<std.sys.Command, str> needs { std.sys.Env } {
+    let .Some(endpoint) = pull_endpoint(url) else { return .Err("Expected a GitHub pull request or GitLab.com merge request URL") }
+    let gitlab = url.starts_with("https://gitlab.com/")
+    let setting = if gitlab { "LUMEN_GLAB" } else { "LUMEN_GH" }
+    let program = if gitlab { "glab" } else { "gh" }
+    let default_path = match std.os.target() {
+        .Windows => if gitlab { "C:/Program Files/glab/glab.exe" } else { "C:/Program Files/GitHub CLI/gh.exe" }
+        .MacOs => "/opt/homebrew/bin/$program"
+        _ => "/usr/bin/$program"
+    }
+    let binary = std.sys.Env.var(setting) ?? default_path
+    if !std.path.is_abs_in(std.path.host_flavor(), binary) { return .Err("$setting must be an absolute path") }
+    let cmd = std.sys.command(binary)
+    let host = if gitlab { "gitlab.com" } else { "github.com" }
+    cmd.args = ["api", "--hostname", host, "--method", "GET"]
+    if !gitlab && !metadata {
+        cmd.args.push("-H")
+        cmd.args.push("Accept:application/vnd.github.diff")
+    }
+    if gitlab && metadata {
+        let .Ok(path) = try std.text.strip_suffix(endpoint, "/raw_diffs") else { return .Err("Invalid GitLab endpoint") }
+        cmd.args.push(path)
+    } else {
+        cmd.args.push(endpoint)
+    }
+    cmd.timeout_ns = if metadata { 4_000_000_000 } else { 15_000_000_000 }
+    // Preserve authentication, keychain and network settings without inheriting
+    // debug logging, prompts, pagers or a workspace-controlled executable path.
+    let env: Vec<str> = ["NO_COLOR=1"]
+    if !(std.os.target() is .Windows) {
+        cmd.cwd = "/"
+        env.push("PATH=/usr/bin:/bin")
+    }
+    let auth: Vec<str> = if gitlab {
+        ["GLAB_CONFIG_DIR", "GITLAB_TOKEN", "OAUTH_TOKEN"]
+    } else {
+        env.push("GH_PROMPT_DISABLED=1")
+        env.push("GH_NO_UPDATE_NOTIFIER=1")
+        ["GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN"]
+    }
+    for name in auth {
+        if std.sys.Env.var(name) is .Some(value) { env.push("$name=$value") }
+    }
+    for name in [
+        "HOME", "XDG_CONFIG_HOME",
+        "SystemRoot", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP",
+        "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "HTTPS_PROXY", "NO_PROXY", "https_proxy", "no_proxy"
+    ] {
+        if std.sys.Env.var(name) is .Some(value) { env.push("$name=$value") }
+    }
+    cmd.env = .Some(move env)
+    .Ok(move cmd)
+}
+
+@derive(std.Json)
+priv struct ReviewMetadata { title: str }
+
+// Title lookup is optional. Never forward the rest of the metadata or a CLI
+// diagnostic to the local viewer, even when the diff itself was accessible.
+pub fn pull_title(url: str) -> str needs { std.sys.Process, std.sys.Env } {
+    let .Ok(cmd) = review_command(url, true) else { return "" }
+    let .Ok(answer) = try std.sys.run_bytes(cmd, 1048576) else { return "" }
+    if answer.timed_out || answer.truncated || answer.status != .Code(0) { return "" }
+    let .Ok(text) = try std.text.from_utf8(answer.stdout) else { return "" }
+    let .Ok(data) = try std.json.decode<ReviewMetadata>(text) else { return "" }
+    if data.title.contains("\0") { return "" }
+    data.title
+}
+
+pub fn pull_patch(url: str) -> Result<str, str> needs { std.sys.Process, std.sys.Env } {
+    let gitlab = url.starts_with("https://gitlab.com/")
+    let provider = if gitlab { "GitLab" } else { "GitHub" }
+    let setting = if gitlab { "LUMEN_GLAB" } else { "LUMEN_GH" }
+    let command = review_command(url, false)
+    let cmd = match move command { .Ok(value) => value, .Err(reason) => { return .Err(reason) } }
+    let result = try std.sys.run_bytes(cmd, 4194304)
+    if result is .Err(error) && error.kind == .TimedOut { return .Err("$provider request timed out after 15 seconds") }
+    let .Ok(answer) = result else { return .Err("$provider CLI unavailable. Set $setting to its absolute path.") }
+    if answer.timed_out { return .Err("$provider request timed out after 15 seconds") }
+    if answer.truncated { return .Err("Review diff exceeds 4 MiB") }
+    if answer.status != .Code(0) { return .Err("Cannot fetch diff. Check $provider CLI authentication and repository access.") }
+    let .Ok(text) = try std.text.from_utf8(answer.stdout) else { return .Err("Review diff is not UTF-8") }
+    if text.contains("\0") || (!text.is_empty() && !text.starts_with("diff --git ")) {
+        return .Err("$provider CLI returned unexpected content")
+    }
+    .Ok(move text)
+}
+
+@derive(http.Query)
+priv struct ReviewLink { url: str }
+
+// Only the browser fetches public patches. This endpoint cannot invoke a
+// credentialed CLI or issue outbound requests on behalf of a local client.
+pub fn public_diff(req: http.Request) -> http.Response {
+    let raw = std.text.from_utf8_slice(req.query()) ?? ""
+    let .Ok(link) = try http.parse_query<ReviewLink>(raw) else { return http.Response.status(400) }
+    let .Some(endpoint) = pull_endpoint(link.url) else { return http.Response.status(400) }
+    if link.url.starts_with("https://gitlab.com/") {
+        return http.Response.ok("https://gitlab.com/api/v4/$endpoint")
+    }
+    http.Response.ok("https://api.github.com/$endpoint")
+}

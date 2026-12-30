@@ -1,0 +1,245 @@
+namespace lumen
+
+priv fn image_type(bytes: [u8]) -> str {
+    if std.bytes.starts_with(bytes, [137,80,78,71,13,10,26,10]) { return "image/png" }
+    if std.bytes.starts_with(bytes, [255,216,255]) { return "image/jpeg" }
+    if std.bytes.starts_with(bytes, "GIF89a") || std.bytes.starts_with(bytes, "GIF87a") { return "image/gif" }
+    if std.bytes.starts_with(bytes, "BM") { return "image/bmp" }
+    if bytes.len() >= 12 && std.bytes.starts_with(bytes, "RIFF") && std.bytes.starts_with(bytes[8..12], "WEBP") { return "image/webp" }
+    ""
+}
+
+@derive(std.Json)
+priv struct Initial { path: str, text: str, revision: str, partial: bool }
+
+@derive(http.Query)
+priv struct Location { path: str, line: Option<str> }
+
+pub fn version(info: std.sys.Stat) -> str {
+    "${info.inode}-${info.inode_hi}-${info.len}-${info.modified.ns}-${info.changed.ns}"
+}
+
+// A direct URL gets its first screen without waiting for a second HTTP
+// request. Discard a split UTF-8 sequence at the boundary of a large file.
+priv fn initial(dir: Root, req: http.Request) -> str needs { std.os.Libc, std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.text.from_utf8_slice(req.query()) ?? ""
+    let .Ok(location) = try http.parse_query<Location>(raw) else { return "null" }
+    if !allowed(location.path) { return "null" }
+    let fd = open_file(dir, location.path)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    let info = std.sys.Fs.stat_fd(fd)?
+    if info.kind != .File || info.len > 16777216 { return "null" }
+    let size: u64 = if info.len < 32768 { info.len } else { 32768 }
+    let bytes = std.sys.Fs.read_exact_at(fd, 0, size)?
+    if std.bytes.find_byte_opt(bytes, 0).is_some() { return "null" }
+    let partial = info.len > size
+    let end = size
+    if partial {
+        while end > 0 && bytes[end - 1] != '\n' { end -= 1 }
+        if end == 0 { return "null" }
+    }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes[0..end]) else { return "null" }
+    let value = Initial { path: location.path, text: move text, revision: version(info), partial: partial }
+    std.json.encode(value).replace("<", "\\u003c")
+}
+
+priv fn read_source(dir: Root, path: str, route: u64) -> http.Response needs { std.os.Libc, std.sys.Fs } fails { std.sys.IoError } {
+    let fd = open_file(dir, path)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    let info = std.sys.Fs.stat_fd(fd)?
+    if info.kind != .File { return http.Response.status(404) }
+    let stamp = version(info)
+    if route == 4 { return http.Response.ok(move stamp) }
+    let limit: u64 = if route == 8 { 2097152 } else { 16777216 }
+    if info.len > limit { return http.Response.status(413) }
+    let data = std.sys.Fs.read_regular_bounded_fd(fd, limit)?
+    let mime = if route == 3 {
+        image_type(data.view_of())
+    } else {
+        let valid = try std.bytes.validate_utf8(data.view_of())
+        if valid.is_err() || std.bytes.find_byte_opt(data.view_of(), 0).is_some() { return http.Response.status(415) }
+        "text/plain; charset=utf-8"
+    }
+    if mime.is_empty() { return http.Response.status(415) }
+    return http.Response.bytes(200, std.bytes.Bytes.into_vec(move data))
+        .with_content_type(mime).with_header("X-Revision", stamp)
+}
+
+@derive(http.Query)
+priv struct FileQuery { path: str }
+
+priv fn file_response(dir: Root, req: http.Request) -> http.Response needs { std.os.Libc, std.sys.Fs } {
+    let raw = std.text.from_utf8_slice(req.query()) ?? ""
+    let query = http.parse_query<FileQuery>(raw) ?? FileQuery { path: "" }
+    if !allowed(query.path) { return http.Response.status(400) }
+    read_source(dir, query.path, req.route_id.to_u64()) ?? http.Response.text(404, "Cannot read file (16 MiB maximum)")
+}
+
+priv layer Reader(root: Root, host: str, workspace: str, git: bool, edit: bool, pull: str, patch: str, review_title: str, agent: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>): http.App needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/api/files", 1)?
+        b.add(.Get, "/api/file", 2)?
+        b.add(.Get, "/api/image", 3)?
+        b.add(.Get, "/api/stamp", 4)?
+        b.add(.Get, "/api/git", 5)?
+        b.add(.Get, "/views.js", 6)?
+        b.add(.Get, "/views.css", 7)?
+        b.add(.Get, "/api/search-file", 8)?
+        b.add(.Get, "/search.js", 9)?
+        b.add(.Get, "/diff.js", 10)?
+        b.add(.Get, "/diff.css", 11)?
+        b.add(.Post, "/api/save", 12)?
+        b.add(.Post, "/api/stage", 13)?
+        b.add(.Get, "/actions.js", 14)?
+        b.add(.Get, "/review.js", 15)?
+        b.add(.Post, "/api/search", 16)?
+        b.add(.Get, "/api/pull", 17)?
+        b.add(.Get, "/api/review-title", 18)?
+        b.add(.Get, "/api/review-url", 19)?
+        b.add(.Post, "/api/suggest", 20)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if (req.header("Host") ?? "") != host || (req.header("Origin") ?? "http://$host") != "http://$host" ||
+            (req.header("Sec-Fetch-Site") ?? "") == "cross-site" {
+            return http.Response.status(403)
+        }
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        if req.route_id == 20 && (agent.is_empty() || (req.header("X-Agent") ?? "") != agent) { return http.Response.status(403) }
+        if req.route_id == 20 && (req.header("X-Workspace") ?? "") != workspace { return http.Response.status(409) }
+        if req.route_id == 12 || req.route_id == 13 || req.route_id == 20 {
+            if (req.header("X-Workspace") ?? workspace) != workspace { return http.Response.status(409) }
+            if !edit || (req.header("Origin") ?? "") != "http://$host" || (req.header("X-Lumen") ?? "") != "1" {
+                return http.Response.status(403)
+            }
+        }
+        let response = match req.route_id {
+            1 => {
+                let paths: Vec<str> = []
+                let budget: u64 = 150000
+                collect(root, "", 0, mut paths, mut budget)
+                http.Response.json(200, paths)
+                    .with_header("X-Workspace", workspace)
+                    .with_header("X-Pull", pull)
+                    .with_header("X-Agent", agent)
+                    .with_header("X-Edit", if edit { "true" } else { "false" })
+                    .with_header("X-Index-Limit", if budget == 0 { "true" } else { "false" })
+                    .with_header("X-Git", if git { "true" } else { "false" })
+            }
+            2 => file_response(root, req)
+            3 => file_response(root, req)
+            4 => file_response(root, req)
+            5 => if git && root_matches(root) { git_response(root.path, req) } else { http.Response.status(403) }
+            6 => http.Response.ok(views_js()).with_content_type("text/javascript; charset=utf-8")
+            7 => http.Response.ok(views_css()).with_content_type("text/css; charset=utf-8")
+            8 => file_response(root, req)
+            9 => http.Response.ok(search_js()).with_content_type("text/javascript; charset=utf-8")
+            10 => http.Response.ok(diff_js()).with_content_type("text/javascript; charset=utf-8")
+            11 => http.Response.ok(diff_css()).with_content_type("text/css; charset=utf-8")
+            12 => save_response(root, req)
+            13 => if git && root_matches(root) { stage_response(root.path, req) } else { http.Response.status(403) }
+            14 => http.Response.ok(actions_js()).with_content_type("text/javascript; charset=utf-8")
+            15 => http.Response.ok(review_js()).with_content_type("text/javascript; charset=utf-8")
+            16 => search_response(root, req)
+            17 => if pull.is_empty() { http.Response.status(404) } else { http.Response.ok(patch.clone()) }
+            18 => if pull.is_empty() { http.Response.status(404) } else { http.Response.ok(review_title.clone()) }
+            19 => public_diff(req)
+            20 => suggest(root, req, jobs, pending) ?? http.Response.text(404, "Source unavailable")
+            _ => http.Response.ok(page().replace("LUMEN_INITIAL", initial(root, req) ?? "null")).with_content_type("text/html; charset=utf-8")
+        }
+        let hash = script_hash()
+        response.with_header("Cache-Control", "no-store")
+            .with_header("X-Content-Type-Options", "nosniff")
+            .with_header("Content-Security-Policy", "default-src 'none'; script-src 'sha256-$hash' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data:; connect-src 'self' https://api.github.com https://gitlab.com; worker-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, std.os.Libc, WinEdit, std.Unsafe, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let root = std.sys.Env.arg(0) ?? "."
+        if root == "--help" || root == "-h" {
+            std.sys.Stdio.write_out("Usage: lumen [directory] [port] [--git] [--edit] [--agent=codex|claude] [--pr=URL | --mr=URL]\nRead-only local browser on 127.0.0.1, default port 7878.\nUse --git only with a trusted checkout and Git executable (LUMEN_GIT can specify an absolute path).\n--edit allows any local client to change visible files, and stage with --git. Use only on a trusted machine with backed-up files.\n--agent=codex or --agent=claude requires --edit and a trusted absolute LUMEN_CODEX or LUMEN_CLAUDE executable path. Any local client can send a file excerpt and comment to the provider at your expense.\n--pr=https://github.com/OWNER/REPO/pull/NUMBER fetches one patch with gh (LUMEN_GH sets its path).\n--mr=https://gitlab.com/GROUP/PROJECT/-/merge_requests/NUMBER uses glab (LUMEN_GLAB sets its path).\nThe selected title and patch will be readable by local users.\nlumen --ask DIRECTORY NOTES.json sends exported notes to Codex in read-only mode. Set LUMEN_CODEX to the executable path. Use only with a trusted workspace and notes you can share with your model provider. Notes appear in process arguments.\nCtrl+K opens commands. Ctrl+P finds files. Ctrl+Shift+F searches the workspace.\nVisible UTF-8 files up to 16 MiB. Dot paths skipped. Git ignore files are not applied.\nOnly share a directory whose contents you trust all local users to read.\n")?
+            return 0
+        }
+        if root == "--ask" {
+            if std.sys.Env.arg(3).is_some() || std.sys.Env.arg(2).is_none() { return 2 }
+            return ask(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "")?
+        }
+        let port = std.num.parse_u64(std.sys.Env.arg(1) ?? "7878") ?? 0
+        let git = false
+        let edit = false
+        let pull = ""
+        let agent = ""
+        let valid = port > 0 && port <= 65535
+        for i in 2u64..7u64 {
+            let .Some(flag) = std.sys.Env.arg(i) else { break }
+            if flag == "--git" && !git { git = true }
+            else if flag == "--edit" && !edit { edit = true }
+            else if flag == "--agent=codex" && agent.is_empty() { agent = "codex" }
+            else if flag == "--agent=claude" && agent.is_empty() { agent = "claude" }
+            else if (flag.starts_with("--pr=") || flag.starts_with("--mr=")) && pull.is_empty() && flag.len() > 5 { pull = flag[5..flag.len()].clone() }
+            else { valid = false }
+        }
+        let program = agent_program(agent)
+        if !agent.is_empty() && (!edit || program.is_empty()) {
+            std.sys.Stdio.eprintln("--agent requires --edit and an absolute path to the trusted executable in LUMEN_CODEX or LUMEN_CLAUDE")
+            return 2
+        }
+        if !valid {
+            std.sys.Stdio.eprintln("Usage: lumen [directory] [port 1-65535] [--git] [--edit] [--agent=codex|claude] [--pr=URL | --mr=URL]")
+            return 2
+        }
+        if edit && !editing_supported() {
+            std.sys.Stdio.eprintln("Safe editing unsupported on this platform. Start without --edit for read-only access.")
+            return 2
+        }
+        let fd = open_root(root)?
+        defer std.os.DirFd.close_quiet(move fd)
+        let host = "127.0.0.1:$port"
+        let info = root_info(fd)?
+        if info.file_id().is_none() {
+            std.sys.Stdio.eprintln("Cannot verify workspace identity")
+            return 2
+        }
+        let patch = if pull.is_empty() { "" } else {
+            let fetch = pull_patch(pull)
+            match move fetch {
+                .Ok(data) => data,
+                .Err(reason) => {
+                    std.sys.Stdio.eprintln(reason)
+                    return 2
+                }
+            }
+        }
+        let title = if pull.is_empty() { "" } else { pull_title(pull) }
+        let jobs = std.sync.Channel.new<Job>(1)
+        defer jobs.release()
+        let pending = std.sync.Shared.new_mutex<Pending>(start_pending())
+        defer std.sync.Shared.release_mutex<Pending>(move pending)
+        let directory = Root { path: root_path(root, fd), id: info.file_id() }
+        let workspace = "${info.dev}-${info.inode}-${info.inode_hi}"
+        provide { Reader(directory, host, workspace, git, edit, pull, patch, title, agent, jobs, pending) } {
+            run_server(port.to_u16(), host, agent, program, jobs, pending)?
+        }
+    }
+    0
+}
+
+priv fn run_server(port: u16, host: str, agent: str, program: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>) needs { http.App, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
+    let listener = http.listen(port)?
+    defer std.sys.Net.close(move listener) ?? ()
+    std.sys.Stdio.write_out("http://$host/\n")?
+    if agent.is_empty() {
+        http.serve_on(listener, http.ServeOptions {}, { _ => .Continue })?
+    } else {
+        scope {
+            let cmd = agent_config(agent, program)
+            let worker = fork { agent_loop(cmd, jobs, pending) }
+            let result: Option<()> = try http.serve_on(listener, http.ServeOptions {}, { _ => .Continue })
+            jobs.close()
+            std.tasks.Task.join_ok<()>(move worker)
+            if result.is_none() { fail std.sys.io(.Invalid, "HTTP server") }
+        }
+    }
+}

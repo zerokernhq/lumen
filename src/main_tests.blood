@@ -1,0 +1,10 @@
+namespace lumen
+
+test "only visible workspace paths can be opened" {
+    assert allowed("src/main.blood")
+    assert !allowed("/etc/passwd")
+    assert !allowed("docs/../keys")
+    assert !allowed("dir/.env")
+    assert !allowed("src//main")
+    assert !allowed("node_modules/a")
+}

@@ -1,0 +1,193 @@
+import json
+import os
+import shutil
+import socket
+import subprocess
+import tempfile
+import unittest
+from http.client import HTTPConnection
+from pathlib import Path
+from urllib.parse import urlencode
+
+GIT = shutil.which("git")
+
+
+@unittest.skipUnless(GIT, "requires Git")
+class GitReader(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.git("init", "-b", "main")
+        (self.root / "dir").mkdir()
+        self.file = self.root / "dir/a b"
+        self.file.write_text("original\n")
+        (self.root / "gone").write_text("old\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "initial")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "v1.0")
+        self.git("switch", "-c", "feature/test")
+        (self.root / "committed").write_text("on branch\n")
+        self.git("add", "committed")
+        self.git("commit", "-m", "add file")
+        self.file.write_text("working\n")
+        (self.root / "gone").unlink()
+        (self.root / "new").write_text("untracked\n")
+        (self.root / ".env").write_text("hidden\n")
+        self.start(self.root)
+
+    def start(self, root, edit=False, binary=GIT):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.port = sock.getsockname()[1]
+        server = subprocess.Popen(
+            ["./lumen", root, str(self.port), "--git", *(["--edit"] if edit else [])],
+            stdout=subprocess.PIPE,
+            env={**os.environ, "LUMEN_GIT": binary},
+        )
+        self.addCleanup(server.stdout.close)
+        self.addCleanup(server.wait, timeout=5)
+        self.addCleanup(server.terminate)
+        self.assertEqual(server.stdout.readline().strip(), f"http://127.0.0.1:{self.port}/".encode())
+
+    def git(self, *args):
+        return subprocess.run(
+            [GIT, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+            cwd=self.root,
+            env={
+                "PATH": os.path.dirname(GIT),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                **({"SystemRoot": os.environ["SystemRoot"]} if os.name == "nt" else {}),
+            },
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    def request(self, op, status=200, post=False, **params):
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=6)
+        try:
+            query = urlencode({"op": op, **params})
+            if post:
+                connection.request("POST", "/api/stage?" + query, headers={
+                    "Origin": f"http://127.0.0.1:{self.port}", "X-Lumen": "1",
+                })
+            else:
+                connection.request("GET", "/api/git?" + query)
+            response = connection.getresponse()
+            self.assertEqual(response.status, status, (op, params))
+            return response.read().decode()
+        finally:
+            connection.close()
+
+    def test_read_operations(self):
+        index = self.root / ".git/index"
+        before = index.read_bytes()
+        changes = json.loads(self.request("status"))
+        self.assertEqual(changes["branch"], "feature/test")
+        self.assertCountEqual(changes["files"], [
+            {"path": "dir/a b", "status": "M", "staged": False, "unstaged": True},
+            {"path": "gone", "status": "D", "staged": False, "unstaged": True},
+            {"path": "new", "status": "?", "staged": False, "unstaged": True},
+        ])
+        self.assertIn("+working", self.request("diff", path="dir/a b"))
+        self.assertIn("-old", self.request("diff", path="gone"))
+        self.assertIn("initial", self.request("log"))
+        self.assertIn("original", self.request("blame", path="dir/a b"))
+        self.assertEqual(index.read_bytes(), before)
+
+    def test_compare_refs(self):
+        self.assertEqual(self.request("refs").splitlines(), ["feature/test", "main"])
+        self.assertEqual(self.request("diff", path="committed"), "")
+        for base in ["main", "v1.0", self.base]:
+            changes = json.loads(self.request("compare", base=base))
+            self.assertEqual(changes["branch"], base)
+            self.assertCountEqual(changes["files"], [
+                {"path": "committed", "status": "A", "staged": False, "unstaged": False},
+                {"path": "dir/a b", "status": "M", "staged": False, "unstaged": False},
+                {"path": "gone", "status": "D", "staged": False, "unstaged": False},
+            ])
+            self.assertIn("+on branch", self.request("diff", path="committed", base=base))
+
+    def test_rejections(self):
+        self.request("push", 400)
+        self.request("diff", 400, path="../outside")
+        self.request("diff", 400, path="dir")
+        self.request("compare", 400)
+        self.request("compare", 409, base="not-a-ref")
+        for base in ["", "--stat", "main..HEAD", "main:gone", "HEAD@{1}", "x" * 129]:
+            self.request("compare", 400, base=base)
+            self.request("diff", 400, path="gone", base=base)
+        self.file.write_bytes(b"x" * 2_000_000)
+        self.request("diff", 413, path="dir/a b")
+        self.git("config", "filter.demo.clean", "cat")
+        self.request("status", 409)
+
+    def test_history_and_review(self):
+        commits = json.loads(self.request("commits"))
+        self.assertEqual([c["subject"] for c in commits], ["add file", "initial"])
+        self.assertEqual(commits[1]["id"], self.base)
+        self.assertEqual(commits[1]["author"], "Test")
+        self.assertIn("+on branch", self.request("commit", base=commits[0]["id"]))
+        self.request("ahead", 409)
+        self.request("ahead", 400, base="--help")
+        self.assertEqual(json.loads(self.request("ahead", base="main")), commits[:1])
+        self.git("branch", "--set-upstream-to=main")
+        self.assertEqual(json.loads(self.request("ahead")), commits[:1])
+        self.request("commit", 400, base="main")
+        self.request("commit", 400, base="z" * 40)
+        self.git("add", ".env")
+        self.git("commit", "-m", "private")
+        hidden_id = self.git("rev-parse", "HEAD").strip()
+        self.assertEqual(self.request("commit", base=hidden_id), "")
+        review = json.loads(self.request("review", base="main"))
+        self.assertEqual(review["files"], [{"path": "committed", "status": "A", "staged": False, "unstaged": False}])
+        self.assertIn("+on branch", self.request("reviewDiff", path="committed", base="main"))
+        self.assertEqual(self.request("reviewDiff", path="dir/a b", base="main"), "")
+        self.request("reviewDiff", 400, path=".env", base="main")
+        (self.root / ".env").write_text("more hidden\n")
+        self.git("add", ".env", "new")
+        self.git("commit", "-m", "mixed paths")
+        patch = self.request("commit", base=self.git("rev-parse", "HEAD").strip())
+        self.assertIn("+untracked", patch)
+        self.assertNotIn("hidden", patch)
+
+    def test_staging(self):
+        self.request("stage", 403, post=True, path="new")
+        self.start(self.root, edit=True)
+        self.request("stage", 400, path="new")
+        if os.name != "nt":
+            (self.root / "link").symlink_to("new")
+            (self.root / "parent").symlink_to("dir", target_is_directory=True)
+        for path in ["dir", ".env", "../outside", "dir/../new", "missing", "link", "parent/a b"]:
+            self.request("stage", 400, post=True, path=path)
+        for path in ["new", "dir/a b", "gone"]:
+            self.request("stage", post=True, path=path)
+            self.assertEqual(self.git("diff", "--cached", "--name-only").strip(), path)
+            files = json.loads(self.request("status"))["files"]
+            entry = next(row for row in files if row["path"] == path)
+            self.assertTrue(entry["staged"])
+            self.assertFalse(entry["unstaged"])
+            self.request("unstage", post=True, path=path)
+            self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.assertEqual(self.file.read_text(), "working\n")
+        self.file.unlink()
+        self.file.parent.rmdir()
+        self.request("stage", 400, post=True, path="dir")
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+        self.git("switch", "--orphan", "fresh")
+        self.request("stage", post=True, path="new")
+        self.request("unstage", post=True, path="new")
+        self.assertEqual(self.git("ls-files"), "")
+
+    def test_linked_worktree_and_trust(self):
+        linked = self.root / "linked"
+        self.git("worktree", "add", str(linked), "main")
+        self.start(linked)
+        self.assertEqual(json.loads(self.request("status"))["branch"], "main")
+        (linked / ".git").write_text(f"gitdir: {self.root / '.git'}\n")
+        self.request("status", 409)
+        self.start(self.root, binary="git")
+        self.request("status", 409)

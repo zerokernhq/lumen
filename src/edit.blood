@@ -1,0 +1,98 @@
+namespace lumen
+
+@derive(http.Query)
+priv struct SaveQuery { path: str }
+
+@derive(std.Json)
+priv struct Saved { revision: str }
+
+priv const EDIT_LIMIT: u64 = 1048576
+
+pub fn editing_supported() -> bool {
+    std.os.target() is .Linux | .MacOs | .Windows
+}
+
+pub fn edit_text(bytes: [u8]) -> bool {
+    let valid = try std.bytes.validate_utf8(bytes)
+    valid.is_ok() && std.bytes.find_byte_opt(bytes, 0).is_none()
+}
+
+priv fn conflict() -> http.Response {
+    http.Response.text(409, "File changed on disk. Reload before saving.")
+}
+
+priv fn status_at(dir: std.os.DirFd, leaf: str) -> std.sys.Stat needs { std.os.Libc } fails { std.os.Errno } {
+    std.sys.stat_meta(dir.fstatat_bytes(leaf, std.os.AT_SYMLINK_NOFOLLOW)?)
+}
+
+priv fn publish(dir: std.os.DirFd, leaf: str, data: [u8], revision: str, mode: u32) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, WinEdit } fails { std.sys.IoError, std.os.Errno } {
+    let (pid, nonce) = std.sys.Fs.temp_seed(leaf)
+    let tmp = ".lumen-$pid-$nonce"
+    let fd = dir.open_at_bytes(tmp, std.sys.open_flags(.CreateNew), 384)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    defer dir.unlink_at(tmp, 0) ?? ()
+    std.sys.Fs.write_all(fd, data)?
+    if revision != "new" && !(std.os.target() is .Windows) { std.os.fchmod(fd.borrow().raw_fd(), mode)? }
+    std.sys.Fs.sync(fd, .Stable)?
+    let replace = revision != "new"
+    if replace {
+        let .Ok(current) = try status_at(dir, leaf) else { return conflict() }
+        if current.kind != .File || version(current) != revision { return conflict() }
+    }
+    if std.os.target() is .Windows {
+        if !windows_publish(dir, fd, leaf, replace) {
+            if !replace && (try status_at(dir, leaf)).is_ok() { return conflict() }
+            return http.Response.text(500, "Cannot save. Check permissions or close other editors.")
+        }
+    } else if replace {
+        dir.rename_at_bytes(tmp, dir, leaf)?
+    } else {
+        // Publish without replacing an entry that appeared during the write.
+        let linked = try dir.link_at_bytes(tmp, dir, leaf, 0)
+        if linked is .Err(e) {
+            if e.code == std.os.EEXIST { return conflict() }
+            fail e
+        }
+        dir.unlink_at(tmp, 0)?
+    }
+    if !(std.os.target() is .Windows) { dir.sync()? }
+    http.Response.json(200, Saved { revision: version(std.sys.Fs.stat_fd(fd)?) })
+}
+
+priv fn save(root: Root, path: str, data: [u8], revision: str) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, WinEdit } fails { std.sys.IoError, std.os.Errno } {
+    let .Ok(dir) = try parent_dir(root, path) else { return http.Response.status(404) }
+    defer std.os.DirFd.close_quiet(move dir)
+    let slash = path.rfind("/") ?? path.len()
+    let leaf = if slash == path.len() { path } else { path[slash + 1..path.len()] }
+    if revision == "new" { return publish(dir, leaf, data, revision, 384)? }
+    let .Ok(current) = try status_at(dir, leaf) else { return conflict() }
+    if current.kind != .File || version(current) != revision { return conflict() }
+    if current.len > EDIT_LIMIT { return http.Response.status(413) }
+    let mode = current.mode.to_u32() & 511
+    if (mode & 146) == 0 || (!(std.os.target() is .Windows) && !dir.access_bytes(leaf, 2)) { return http.Response.status(403) }
+    {
+        let fd = dir.open_at_bytes(leaf, std.sys.open_flags(.ReadNonBlockNoFollow), 0)?
+        defer std.sys.Fs.close(move fd) ?? ()
+        let locked = try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)
+        if locked.is_err() || version(std.sys.Fs.stat_fd(fd)?) != revision { return conflict() }
+        let old = std.sys.Fs.read_regular_bounded_fd(fd, EDIT_LIMIT)?
+        if !edit_text(old.view_of()) { return http.Response.status(415) }
+        if !(std.os.target() is .Windows) { return publish(dir, leaf, data, revision, mode)? }
+    }
+    publish(dir, leaf, data, revision, mode)?
+}
+
+pub fn save_response(root: Root, req: http.Request) -> http.Response needs { std.sys.Fs, std.os.Libc, WinEdit } {
+    if !editing_supported() { return http.Response.status(403) }
+    let raw = std.text.from_utf8_slice(req.query()) ?? ""
+    let .Ok(query) = try http.parse_query<SaveQuery>(raw) else { return http.Response.status(400) }
+    if !allowed(query.path) { return http.Response.status(400) }
+    let revision = req.header("X-Revision") ?? ""
+    if revision.is_empty() { return http.Response.text(400, "Missing X-Revision") }
+    let data = req.body_bytes()
+    if data.len() > EDIT_LIMIT { return http.Response.status(413) }
+    if !edit_text(data) { return http.Response.status(415) }
+    save(root, query.path, data, revision) ?? http.Response.text(500, "Could not confirm save. Check disk contents.")
+}
