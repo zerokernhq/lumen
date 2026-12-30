@@ -273,9 +273,10 @@ test("work in a trusted local repository", async (t) => {
           };
           await launch();
           await p.locator(".changeTitle").filter({ hasText: title }).waitFor();
-          assert.deepEqual(seen.sort(), [
+          assert.deepEqual(seen, [
             "https://gitlab.com/api/v4/projects/team%2Ftools%2Frepo/merge_requests/123",
             "https://gitlab.com/api/v4/projects/team%2Ftools%2Frepo/merge_requests/123/raw_diffs",
+            "https://gitlab.com/api/v4/projects/team%2Ftools%2Frepo/merge_requests/123",
           ]);
           await btn("Mark reviewed").click();
           await btn("Next unreviewed").click();

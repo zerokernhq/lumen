@@ -309,8 +309,10 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
             std.sys.Stdio.eprintln("Cannot verify workspace identity")
             return 2
         }
-        let patch = if options.checkout { review.patch } else if options.public_review || pull.is_empty() { "" } else {
-            let fetch = pull_patch(pull)
+        let (patch, title, review_head) = if options.checkout {
+            (review.patch, review.title, review.head)
+        } else if options.public_review || pull.is_empty() { ("", "", "") } else {
+            let fetch = pull_review(pull)
             match move fetch {
                 .Ok(data) => data,
                 .Err(reason) => {
@@ -319,7 +321,6 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
                 }
             }
         }
-        let (title, review_head) = if options.checkout { (review.title, review.head) } else if options.public_review || pull.is_empty() { ("", "") } else { pull_details(pull) }
         let jobs = std.sync.Channel.new<Job>(1)
         defer jobs.release()
         let pending = std.sync.Shared.new_mutex<Pending>(start_pending())

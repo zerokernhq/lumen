@@ -110,23 +110,42 @@ pub fn review_command(url: str, metadata: bool) -> Result<std.sys.Command, str> 
 priv struct ReviewCommit { sha: str }
 
 @derive(std.Json)
-priv struct ReviewMetadata { title: str, head: Option<ReviewCommit>, sha: Option<str> }
+priv struct ReviewMetadata { title: str, head: Option<ReviewCommit>, base: Option<ReviewCommit>, sha: Option<str>, diff_refs: Option<MergeRefs> }
 
 // Title lookup is optional. Never forward the rest of the metadata or a CLI
 // diagnostic to the local viewer, even when the diff itself was accessible.
-pub fn pull_details(url: str) -> (str, str) needs { std.sys.Process, std.sys.Env } {
-    if browser_review(url) { return ("", "") }
-    let .Ok(cmd) = review_command(url, true) else { return ("", "") }
-    let .Ok(answer) = try std.sys.run_bytes(cmd, 1048576) else { return ("", "") }
-    if answer.timed_out || answer.truncated || answer.status != .Code(0) { return ("", "") }
-    let .Ok(text) = try std.text.from_utf8(answer.stdout) else { return ("", "") }
-    let .Ok(data) = try std.json.decode<ReviewMetadata>(text) else { return ("", "") }
-    if data.title.contains("\0") { return ("", "") }
+priv fn pull_details(url: str) -> (str, str, str) needs { std.sys.Process, std.sys.Env } {
+    if browser_review(url) { return ("", "", "") }
+    let .Ok(cmd) = review_command(url, true) else { return ("", "", "") }
+    let .Ok(answer) = try std.sys.run_bytes(cmd, 1048576) else { return ("", "", "") }
+    if answer.timed_out || answer.truncated || answer.status != .Code(0) { return ("", "", "") }
+    let .Ok(text) = try std.text.from_utf8(answer.stdout) else { return ("", "", "") }
+    let .Ok(data) = try std.json.decode<ReviewMetadata>(text) else { return ("", "", "") }
+    if data.title.contains("\0") { return ("", "", "") }
     let head = if data.head is .Some(tip) { tip.sha.clone() } else { data.sha ?? "" }
-    (data.title, if full_id(head) { move head } else { "" })
+    let base = if data.base is .Some(commit) { commit.sha.clone() } else if data.diff_refs is .Some(refs) {
+        if refs.head_sha != head { return (data.title, "", "") }
+        refs.base_sha.clone()
+    } else { "" }
+    (data.title, if full_id(head) { move head } else { "" }, move base)
 }
 
-pub fn pull_patch(url: str) -> Result<str, str> needs { std.sys.Process, std.sys.Env } {
+// The provider serves the patch independently of the revision metadata.
+// Only mark it publishable when both reads agree on its revisions.
+pub fn pull_review(url: str) -> Result<(str, str, str), str> needs { std.sys.Process, std.sys.Env } {
+    let (title, head, base) = pull_details(url)
+    let patch = match pull_patch(url) {
+        .Ok(text) => text,
+        .Err(reason) => return .Err(reason),
+    }
+    if head.is_empty() { return .Ok((patch, title, "")) }
+    let (_, current, target) = pull_details(url)
+    if current.is_empty() { return .Ok((patch, title, "")) }
+    if head != current || base != target { return .Err("Review changed during download. Open the review again.") }
+    .Ok((patch, title, head))
+}
+
+priv fn pull_patch(url: str) -> Result<str, str> needs { std.sys.Process, std.sys.Env } {
     // These providers use credentialless browser requests even on CLI startup.
     if browser_review(url) {
         if pull_endpoint(url).is_none() { return .Err("Invalid public pull request URL") }

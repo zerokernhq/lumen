@@ -105,6 +105,26 @@ if is_metadata:
                     self.assertEqual(response.read(), PATCH)
         self.assertCountEqual(self.calls.read_text().splitlines(), ["diff", "metadata"])
 
+    def test_does_not_attach_a_new_head_to_an_old_patch(self):
+        for url, flag in [(URL, "--pr="), (MR_URL, "--mr=")]:
+            self.calls.unlink(missing_ok=True)
+            # Simulate a push just after the provider serves the patch.
+            metadata = (
+                f"import json; history = open({str(self.calls)!r}).read(); "
+                "sha = ('b' if 'diff' in history else 'a') * 40; "
+                "print(json.dumps(dict(title='Review', head=dict(sha=sha), sha=sha)))"
+            )
+            self.fake_cli(f"sys.stdout.buffer.write({PATCH!r})", gitlab=url == MR_URL, metadata=metadata)
+            with self.subTest(url=url), subprocess.Popen(
+                self.command(url, flag), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            ) as server:
+                try:
+                    self.assertEqual(server.stdout.readline(), b"")
+                    self.assertEqual(server.wait(timeout=5), 2)
+                    self.assertIn(b"Review changed", server.stderr.read())
+                finally:
+                    server.terminate()
+
     def test_invalid_url_never_runs_cli(self):
         for url in [URL, MR_URL]:
             self.fake_cli("sys.exit(1)", gitlab=url == MR_URL)

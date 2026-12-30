@@ -916,19 +916,26 @@ async function openReviewURL(value, signal, onReady) {
   const target = await check.text();
   const timeout = AbortSignal.timeout(15000);
   const options = {
+    cache: "no-store",
     credentials: "omit",
     redirect: "error",
     referrerPolicy: "no-referrer",
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   };
-  const details = fetch(target.replace(/(?:\/raw_diffs|\.diff|\/diff)$/, ""), {
-    ...options,
-    headers: { Accept: "application/json" },
-  })
-    .then(async (response) =>
-      response.ok ? JSON.parse(await readReview(response, 1)) : null,
-    )
-    .catch(() => null);
+  const readDetails = () =>
+    fetch(target.replace(/(?:\/raw_diffs|\.diff|\/diff)$/, ""), {
+      ...options,
+      headers: { Accept: "application/json" },
+    })
+      .then(async (response) =>
+        response.ok ? JSON.parse(await readReview(response, 1)) : null,
+      )
+      .catch(() => null);
+  let details = readDetails();
+  const hosted =
+    target.startsWith("https://api.github.com/") ||
+    target.startsWith("https://gitlab.com/");
+  const before = hosted ? await details : null;
   let patch = target;
   // Bitbucket's PR diff route redirects. Use the exact same-repository API
   // link from the metadata instead of allowing arbitrary redirects.
@@ -956,6 +963,21 @@ async function openReviewURL(value, signal, onReady) {
   const text = await readReview(response, 4);
   if (!text.startsWith("diff --git "))
     throw Error("No unified diff available for this review.");
+  // Only bind notes to a revision that brackets the entire patch download.
+  const head = before?.head?.sha ?? before?.sha;
+  if (head) {
+    const after = await readDetails();
+    const latest = after?.head?.sha ?? after?.sha;
+    if (!latest || (before.diff_refs && before.diff_refs.head_sha !== head)) {
+      details = Promise.resolve({ title: before.title });
+    } else if (
+      latest !== head ||
+      before.base?.sha !== after.base?.sha ||
+      before.diff_refs?.base_sha !== after.diff_refs?.base_sha ||
+      before.diff_refs?.head_sha !== after.diff_refs?.head_sha
+    )
+      throw Error("Review changed during download. Open the review again.");
+  }
   if (signal?.aborted || selected !== request || startMode !== mode)
     return false;
   onReady?.();
