@@ -135,6 +135,57 @@ test("read a local workspace in Chrome", async (t) => {
           .waitFor();
       },
     );
+    await t.test(
+      "load Mermaid only for a diagram in Markdown, without external resources",
+      async () => {
+        const urls = [];
+        const recorded = (request) => urls.push(request.url());
+        p.on("request", recorded);
+        await open("read me.md");
+        await p.click("#previewBtn");
+        await p.locator(".lv-article").waitFor();
+        assert.ok(!urls.some((url) => url.endsWith("/pele.js")));
+        fs.writeFileSync(
+          path.join(dir, "flow.md"),
+          [
+            "~~~mermaid",
+            "flowchart LR",
+            "  A[Open] --> B[Review]",
+            '  click A "https://example.invalid"',
+            "~~~",
+            "",
+            "~~~mermaid",
+            "malformed diagram",
+            "~~~",
+          ].join("\n"),
+        );
+        await open("flow.md");
+        await p.click("#previewBtn");
+        const figure = p.locator(".lv-diagram svg").first();
+        await figure.waitFor();
+        assert.match(await figure.textContent(), /Review/);
+        await p.setViewportSize({ width: 360, height: 780 });
+        await p.waitForFunction(
+          () =>
+            document.querySelector(".lv-diagram svg").getBoundingClientRect()
+              .width <= 360,
+        );
+        assert.equal(
+          await p.locator(".lv-diagram a, .lv-diagram image").count(),
+          0,
+        );
+        await p
+          .locator("#preview")
+          .getByText("malformed diagram", { exact: true })
+          .waitFor();
+        assert.equal(urls.filter((url) => url.endsWith("/pele.js")).length, 1);
+        assert.ok(urls.every((url) => url.startsWith(address)));
+        await p.setViewportSize({ width: 1440, height: 900 });
+        await p.click("#previewBtn");
+        assert.equal(await p.locator(".lv-diagram").count(), 0);
+        p.off("request", recorded);
+      },
+    );
     await t.test("show quoted fields as a single table cell", async () => {
       await open("data.csv");
       await p.locator("#previewBtn").click();

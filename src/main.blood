@@ -168,6 +168,7 @@ priv layer Reader(root: Root, host: str, workspace: str, git: bool, edit: bool, 
         b.add(.Get, "/api/projects", 21)?
         b.add(.Get, "/projects.js", 22)?
         b.add(.Get, "/logo.svg", 23)?
+        b.add(.Get, "/pele.js", 24)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -197,6 +198,11 @@ priv layer Reader(root: Root, host: str, workspace: str, git: bool, edit: bool, 
             18 => if pull.is_empty() { http.Response.status(404) } else { http.Response.ok(review_title.clone()) }
             19 => public_diff(req)
             22 => http.Response.ok(projects_js()).with_content_type("text/javascript; charset=utf-8")
+            24 => {
+                let data = std.text.into_bytes(pele_data())
+                let .Ok(bytes) = try std.enc.base64_decode_vec(data.view_of(), .Standard) else { return http.Response.status(500) }
+                http.Response.bytes(200, move bytes).with_content_type("text/javascript; charset=utf-8").with_header("Content-Encoding", "gzip")
+            }
             23 => http.Response.ok(logo_svg()).with_content_type("image/svg+xml")
             0 => {
                 if workbench && req.query().len() == 0 {

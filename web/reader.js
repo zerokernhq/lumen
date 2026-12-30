@@ -916,6 +916,7 @@ function sourceView() {
   $("outlineBtn").setAttribute("aria-label", "Toggle outline");
   $("reviewHead").hidden = $("reviewAside").hidden = true;
   $("outlineBtn").title = "Toggle outline";
+  if (!$("preview").hidden) window.Views?.dispose();
   $("preview").hidden = true;
   $("preview").replaceChildren();
   viewer.hidden = false;

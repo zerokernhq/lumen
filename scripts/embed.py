@@ -1,6 +1,7 @@
 from pathlib import Path
 from base64 import b64encode
 from hashlib import sha256
+from gzip import compress
 
 web = Path("web")
 themes = (web / "themes.js").read_text(encoding="utf-8")
@@ -22,6 +23,12 @@ picker_icons = ("folder", "git-pull-request", "magnifying-glass", "caret-right",
 sprite = "\n".join(line for line in icons.splitlines() if not line.startswith("<symbol") or any(f'id="lu-{name}"' in line for name in picker_icons))
 assets["projects_html"] = picker.replace("</body>", sprite + "</body>")
 assets["actions_js"] += "\n" + (web / "agent.js").read_text(encoding="utf-8")
+renderer = Path("scripts/.modules/pele/dist/pele.js")
+if not renderer.is_file():
+    raise SystemExit("Install diagram renderer using pnpm --dir scripts install --frozen-lockfile --modules-dir .modules")
+# A long byte literal lowers to individual stores. Strings stay in static data.
+packed = compress(renderer.read_bytes(), compresslevel=9, mtime=0)
+assets["pele_data"] = b64encode(packed).decode("ascii")
 with Path("src/page.blood").open("w", encoding="utf-8", newline="\n") as out:
     print("namespace lumen", file=out)
     for key, value in assets.items():

@@ -47,6 +47,15 @@ jobs:
           shutil.unpack_archive(archive, dest)
           with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as paths:
               print(dest / "bin" if os.name == "nt" else dest, file=paths)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 12.30.1
+      - name: Install pinned diagram renderer
+        run: pnpm --dir scripts install --frozen-lockfile --ignore-scripts --modules-dir .modules
       - name: Build and test
         if: runner.os != 'Windows'
         run: make check
@@ -65,15 +74,6 @@ jobs:
           blood lint
           blood test
           python -B -m unittest discover -s tests/server
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        if: runner.os == 'Linux'
-        with:
-          node-version: 22
-          package-manager-cache: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        if: runner.os == 'Linux'
-        with:
-          version: 12.30.1
       - name: Test in Chrome
         if: runner.os == 'Linux'
         run: pnpm --package=playwright@1.66.0 dlx -c 'PW=$(dirname "$(command -v playwright)")/../playwright make browser'

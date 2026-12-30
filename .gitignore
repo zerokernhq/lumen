@@ -2,3 +2,5 @@
 /src/page.blood
 __pycache__/
 /lumen.exe
+/scripts/.modules/
+/scripts/node_modules/

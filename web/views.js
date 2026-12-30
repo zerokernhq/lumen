@@ -268,6 +268,54 @@
       );
     return root;
   }
+  let diagrams;
+  const mounted = new Map();
+  function dispose() {
+    diagrams?.disconnect();
+    for (const diagram of mounted.values()) diagram.destroy();
+    mounted.clear();
+  }
+  function diagram(pre, source) {
+    diagrams ??= new IntersectionObserver(
+      async (entries) => {
+        for (const { target, isIntersecting } of entries) {
+          if (!isIntersecting) continue;
+          diagrams.unobserve(target);
+          const code = target.querySelector("code");
+          const figure = node("div");
+          figure.className = "lv-diagram";
+          try {
+            const { mount } = await import("/pele.js");
+            if (!target.isConnected || mounted.has(target)) continue;
+            target.append(figure);
+            const drawing = mount(figure, code.textContent, {
+              links: false,
+              images: false,
+              limit: 16384,
+              maxEdges: 250,
+              outputLimit: 524288,
+              onError: () => {
+                code.hidden = false;
+                figure.hidden = true;
+              },
+            });
+            if (!drawing.result) {
+              drawing.destroy();
+              figure.remove();
+              continue;
+            }
+            code.hidden = true;
+            mounted.set(target, drawing);
+          } catch {
+            figure.remove();
+            code.hidden = false;
+          }
+        }
+      },
+      { rootMargin: "160px" },
+    );
+    if (source.length <= 16384) diagrams.observe(pre);
+  }
   function markdown(text) {
     const article = node("article");
     article.className = "lv-article";
@@ -334,6 +382,8 @@
           setTimeout(() => (copy.textContent = "Copy"), 1600);
         };
         pre.append(copy, code);
+        if (row.trim().slice(marker.length).trim().toLowerCase() === "mermaid")
+          diagram(pre, code.textContent);
         article.append(pre);
         i = end;
       } else if (item) {
@@ -516,5 +566,5 @@
     container.replaceChildren(content);
     container.scrollTo(0, 0);
   }
-  window.Views = { kind, render, headings, foldRanges };
+  window.Views = { kind, render, headings, foldRanges, dispose };
 })();

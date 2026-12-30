@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "devDependencies": {
+    "pele": "1.13.0"
+  }
+}
