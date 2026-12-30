@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 
 # Windows requires a real executable. Build once with the project's toolchain
@@ -50,3 +51,16 @@ def write_cli(path, source):
         path.write_bytes(launcher())
         path.chmod(0o700)
     Path(str(path) + ".py").write_text(source, encoding="utf-8")
+
+
+def cleanup_workspace(temp):
+    # Windows keeps the executable locked until the child finishes exiting.
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            temp.cleanup()
+            return
+        except PermissionError:
+            if sys.platform != "win32" or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)

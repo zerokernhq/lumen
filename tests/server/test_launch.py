@@ -9,7 +9,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from fixture import write_cli
+from fixture import cleanup_workspace, write_cli
 
 
 BINARY = Path("lumen.exe" if os.name == "nt" else "lumen").resolve()
@@ -18,7 +18,7 @@ BINARY = Path("lumen.exe" if os.name == "nt" else "lumen").resolve()
 class Launch(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
+        self.addCleanup(cleanup_workspace, temp)
         self.root = Path(temp.name)
         self.source = self.root / "src" / "résumé & #1.py"
         self.source.parent.mkdir()

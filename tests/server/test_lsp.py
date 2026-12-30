@@ -9,15 +9,15 @@ from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlsplit
 
-BINARY = Path("lumen.exe" if os.name == "nt" else "lumen").resolve()
+from fixture import cleanup_workspace, write_cli
 
-from fixture import write_cli
+BINARY = Path("lumen.exe" if os.name == "nt" else "lumen").resolve()
 
 
 class Intelligence(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
+        self.addCleanup(cleanup_workspace, temp)
         self.root = Path(temp.name) / "project & space"
         self.root.mkdir()
         self.source = self.root / "main.c"

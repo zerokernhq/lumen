@@ -8,13 +8,13 @@ import unittest
 from http.client import HTTPConnection
 from pathlib import Path
 
-from fixture import write_cli
+from fixture import cleanup_workspace, write_cli
 
 
 class Agent(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
+        self.addCleanup(cleanup_workspace, temp)
         self.home = Path(temp.name)
         self.root = self.home / "workspace"
         self.root.mkdir()
@@ -187,8 +187,11 @@ Path({str(self.log)!r}).write_text(json.dumps([sys.argv[1:], sys.stdin.read(), o
     def test_claude(self):
         self.start("--agent=claude", "--edit")
         self.assertEqual(self.provider, "claude")
-        self.fake("print('```json\\n' + json.dumps(" + repr(self.reply) + ") + '\\n```')")
-        self.assertEqual(json.loads(self.suggest()), self.reply)
+        for newline in ("\n", "\r\n"):
+            fenced = newline.join(["```json", json.dumps(self.reply), "```"]).encode()
+            self.fake(f"sys.stdout.buffer.write({fenced!r})")
+            with self.subTest(newline=newline):
+                self.assertEqual(json.loads(self.suggest()), self.reply)
         args = json.loads(self.log.read_text())[0]
         self.assertEqual(args[args.index("--tools") + 1], "")
         self.assertIn("--bare", args)
@@ -256,7 +259,8 @@ Path({str(self.log)!r}).write_text(json.dumps([sys.argv[1:], sys.stdin.read(), o
         other = self.root / "other.py"
         other.write_bytes(b"a\nb\n")
         expected = [self.reply, dict(before="b", after="beta", summary="rename")]
-        self.fake("print(json.dumps(" + repr(expected) + "))")
+        fenced = "\r\n".join(["```json", json.dumps(expected), "```"]).encode()
+        self.fake(f"sys.stdout.buffer.write({fenced!r})")
         revision = self.request("file?path=other.py")[0].headers["X-Revision"]
         second = dict(path="other.py", line=2, comment="rename", revision=revision)
         self.poll({"requests": [self.payload, self.payload]}, 400)

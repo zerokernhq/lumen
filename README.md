@@ -97,13 +97,13 @@ Time from browser navigation to the first visible line, excluding server startup
 
 | Browser editor                                                      | [21 KiB Go file](https://github.com/px0-ai/px0/blob/38fea03/main.go) | 400,000 lines |
 | ------------------------------------------------------------------- | -------------------------------------------------------------------: | ------------: |
-| Lumen                                                               |                                                                79 ms |         79 ms |
+| Lumen [74d9e13](https://github.com/zerokernhq/lumen/commit/74d9e13) |                                                                79 ms |         79 ms |
 | Lumen [01a4d87](https://github.com/zerokernhq/lumen/commit/01a4d87) |                                                                85 ms |         89 ms |
 | px0 0.1.21                                                          |                                                               331 ms |        337 ms |
 | OpenVSCode Server 1.109.5                                           |                                                             2,812 ms |      4,811 ms |
 | code-server 4.151.0                                                 |                                                             3,840 ms |      5,211 ms |
 
-The stripped Linux x64 build is 2,413,376 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
+The stripped Linux x64 build is 2,413,504 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
 
 <details>
 <summary>More results and methodology</summary>

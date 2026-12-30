@@ -107,12 +107,13 @@ priv fn invoke_agent(cmd: std.sys.Command, prompt: str, pending: std.sync.Shared
     std.text.from_utf8_slice(output.view_of()) ?? ""
 }
 
-priv fn parse_reply(output: str) -> Option<Suggestion> {
+priv fn reply_json(output: str) -> str {
     let raw = output.trim()
-    if raw.starts_with("```json\n") && raw.ends_with("\n```") && raw.len() >= 12 {
-        return (try std.json.decode<Suggestion>(raw[8..raw.len()-4])).ok()
+    if raw.len() >= 12 && raw.ends_with("\n```") &&
+       (raw.starts_with("```json\n") || raw.starts_with("```json\r\n")) {
+        return raw[7..raw.len()-4].trim()
     }
-    (try std.json.decode<Suggestion>(raw)).ok()
+    move raw
 }
 
 // Only accept complete source lines covering the reviewer's target.
@@ -188,11 +189,11 @@ priv fn answer(cmd: std.sys.Command, job: Job, pending: std.sync.Shared<std.sync
     let output = match move result { .Ok(s) => s, .Err(_) => "" }
     let invalid = "No valid suggestion. Check agent setup and sign-in."
     let changes: Vec<Suggestion> = if job.batch {
-        let .Ok(list) = try std.json.decode<Vec<Suggestion>>(output) else { return (502, invalid) }
+        let .Ok(list) = try std.json.decode<Vec<Suggestion>>(reply_json(output)) else { return (502, invalid) }
         if list.len() != job.contexts.len() { return (502, "Expected one suggestion per comment") }
         move list
     } else {
-        let .Some(change) = parse_reply(output) else { return (502, invalid) }
+        let .Ok(change) = try std.json.decode<Suggestion>(reply_json(output)) else { return (502, invalid) }
         [move change]
     }
     for i in 0u64..changes.len() {
