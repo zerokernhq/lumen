@@ -60,6 +60,17 @@ class Reader(unittest.TestCase):
                         request("/api/search", 400, "POST", json.dumps(search))
                     url = "/api/file?path=src%2Fa%20b.blood"
                     self.assertEqual(request(url, 200), source.read_bytes())
+                    large = root / "large.py"
+                    large.write_bytes(b"print(42)\n" * 4000)
+                    for line in (1, 901):
+                        page = request(f"/?path=large.py&line={line}", 200)
+                        inline = page.split(b'<script id="initial" type="application/json">', 1)[1]
+                        preview = json.loads(inline.split(b"</script>", 1)[0])
+                        self.assertTrue(preview["partial"])
+                        text = preview["text"]
+                        self.assertTrue(text.endswith("\n"))
+                        self.assertEqual(text, "print(42)\n" * (line + 128))
+                    self.assertEqual(request("/api/file?path=large.py", 200), large.read_bytes())
                     for path, status in [
                         ("link", 404),
                         ("alias/a%20b.blood", 404),

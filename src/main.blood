@@ -55,8 +55,19 @@ priv fn initial(dir: Root, req: http.Request) -> str needs { std.os.Libc, std.sy
     let partial = info.len > size
     let end = size
     if partial {
-        while end > 0 && bytes[end - 1] != '\n' { end -= 1 }
-        if end == 0 { return "null" }
+        // The full file streams separately. Inline only enough complete rows
+        // to paint the requested line and the first viewport.
+        let line = std.num.parse_u64(location.line ?? "1") ?? 1
+        if line > 4096 { return "null" }
+        let count: u64 = 0
+        end = 0
+        for i in 0u64..size {
+            if bytes[i] != '\n' { continue }
+            count += 1
+            end = i + 1
+            if count >= line + 128 { break }
+        }
+        if count < line || end == 0 { return "null" }
     }
     let .Ok(text) = try std.text.from_utf8_slice(bytes[0..end]) else { return "null" }
     let value = Initial { path: location.path, text: move text, revision: if partial { "" } else { version(info, bytes) }, partial: partial }
