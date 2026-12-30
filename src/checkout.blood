@@ -48,18 +48,12 @@ priv fn has_revision(root: str, sha: str) -> bool needs { std.sys.Process, std.s
 priv fn fetch_review(root: str, tips: ReviewTips) -> bool needs { std.sys.Process, std.sys.Env } {
     if has_revision(root, tips.head) && has_revision(root, tips.base) { return true }
     let windows = std.os.target() is .Windows
-    let path = std.sys.Env.var("LUMEN_GIT") ?? if windows { "C:/Program Files/Git/cmd/git.exe" } else { "/usr/bin/git" }
-    if !std.path.is_abs_in(std.path.host_flavor(), path) { return false }
-    let cmd = std.sys.command(path)
-    cmd.cwd = root.clone()
     let null_file = if windows { "NUL" } else { "/dev/null" }
-    cmd.args = ["-c", "core.hooksPath=$null_file", "-c", "protocol.allow=never",
+    let fetched = network_git(root, ["-c", "core.hooksPath=$null_file", "-c", "protocol.allow=never",
         "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always",
         "fetch", "--no-recurse-submodules", "--no-write-fetch-head", "--no-tags",
-        "--no-auto-maintenance", "--refmap=", "origin", tips.head.clone(), tips.base.clone()]
-    cmd.timeout_ns = 60_000_000_000
-    let .Ok(result) = try std.sys.run_bytes(cmd, 65536) else { return false }
-    !result.timed_out && result.status == .Code(0) && has_revision(root, tips.head) && has_revision(root, tips.base)
+        "--no-auto-maintenance", "--refmap=", "origin", tips.head.clone(), tips.base.clone()])
+    fetched.is_some() && has_revision(root, tips.head) && has_revision(root, tips.base)
 }
 
 priv fn clean_review(path: str, head: str, common: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } {

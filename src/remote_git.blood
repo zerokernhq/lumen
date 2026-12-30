@@ -1,0 +1,94 @@
+namespace lumen
+
+// Confirmed operations on trusted checkouts intentionally use user Git
+// configuration, hooks and credentials. Reader queries stay isolated.
+pub fn network_git(root: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let windows = std.os.target() is .Windows
+    let binary = std.sys.Env.var("LUMEN_GIT") ?? if windows { "C:/Program Files/Git/cmd/git.exe" } else { "/usr/bin/git" }
+    if !std.path.is_abs_in(std.path.host_flavor(), binary) { return .None }
+    let cmd = std.sys.command(binary)
+    cmd.cwd = root.clone()
+    cmd.args = ["--git-dir=.git", "--work-tree=.", "--no-pager", "-c", "color.ui=false"]
+    for arg in args { cmd.args.push(arg.clone()) }
+    let protocols = std.sys.Env.var("GIT_ALLOW_PROTOCOL") ?? "https:ssh:file"
+    let env: Vec<str> = [
+        "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_EDITOR=false",
+        "GIT_ALLOW_PROTOCOL=$protocols"
+    ]
+    for name in [
+        "HOME", "PATH", "XDG_CONFIG_HOME", "SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
+        "SystemRoot", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP",
+        "HTTPS_PROXY", "NO_PROXY", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"
+    ] {
+        if std.sys.Env.var(name) is .Some(value) { env.push("$name=$value") }
+    }
+    cmd.env = .Some(move env)
+    cmd.timeout_ns = 90_000_000_000
+    remote_output(cmd)
+}
+
+priv struct GitPlan { summary: str, args: Vec<str> }
+
+priv fn push_plan(root: str, branch: str, head: str) -> Option<GitPlan> needs { std.sys.Process, std.sys.Env } {
+    let .Ok(name) = run_git(root, ["config", "--get", "branch.$branch.remote"]) else { return .None }
+    let .Ok(tracking) = run_git(root, ["config", "--get-all", "branch.$branch.merge"]) else { return .None }
+    let remote = name.trim()
+    let destination = tracking.trim()
+    if !valid_ref(remote) || !destination.starts_with("refs/heads/") || !valid_ref(destination) { return .None }
+    let .Some(mirror) = network_git(root, ["config", "--bool", "--default=false", "remote.$remote.mirror"]) else { return .None }
+    if mirror.trim() != "false" { return .None }
+    let .Some(urls) = network_git(root, ["remote", "get-url", "--push", "--all", remote.clone()]) else { return .None }
+    let url = urls.trim()
+    if urls != "$url\n" || url.contains("\n") || url.contains("\r") || url.contains("?") || url.contains("#") { return .None }
+    if !std.path.is_abs_in(std.path.host_flavor(), url) && !url.starts_with("git@") &&
+        !url.starts_with("ssh://git@") && !(url.starts_with("https://") && !url.contains("@")) { return .None }
+    .Some(GitPlan {
+        summary: "Push $branch ($head) to $remote $destination at ${std.json.encode(url)}",
+        args: ["push", "--no-force", "--no-follow-tags", "--recurse-submodules=no", "--", remote.clone(), "$head:$destination"]
+    })
+}
+
+priv fn rebase_plan(root: str, request: RemoteAction, branch: str, head: str) -> Option<GitPlan> needs { std.sys.Process, std.sys.Env } {
+    let base = request.arg
+    if !valid_ref(base) { return .None }
+    let .Ok(status) = run_git(root, ["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none"]) else { return .None }
+    if !status.is_empty() { return .None }
+    let .Ok(tip) = run_git(root, ["rev-parse", "--verify", "--end-of-options", "$base^{commit}"]) else { return .None }
+    let onto = tip.trim()
+    if !full_id(onto) { return .None }
+    .Some(GitPlan {
+        summary: "Rebase $branch ($head) onto $base ($onto). This rewrites local commits.",
+        args: ["rebase", "--no-autostash", "--no-update-refs", onto.clone()]
+    })
+}
+
+pub fn remote_git(request: RemoteAction) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Ok(root) = try std.sys.Fs.resolve(request.target) else { return 2 }
+    if commit_in_progress(root) {
+        std.sys.Stdio.eprintln("Choose a Git checkout without an operation in progress.")
+        return 2
+    }
+    let .Ok(current) = run_git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]) else {
+        std.sys.Stdio.eprintln("Check out a local branch first.")
+        return 2
+    }
+    let branch = current.trim()
+    let .Ok(id) = run_git(root, ["rev-parse", "--verify", "HEAD"]) else { return 2 }
+    let head = id.trim()
+    if !valid_ref(branch) || !full_id(head) { return 2 }
+    let operation = if request.action == "--push" { push_plan(root, branch, head) } else { rebase_plan(root, request, branch, head) }
+    let .Some(plan) = operation else {
+        std.sys.Stdio.eprintln("Check the upstream and its single push URL, or choose a valid rebase target and a clean checkout.")
+        return 2
+    }
+    let decision = remote_confirm("Checkout: ${std.json.encode(root)}\n${plan.summary}", request.confirm)?
+    if decision != 1 { return decision }
+    if network_git(root, plan.args).is_none() {
+        std.sys.Stdio.eprintln("Operation failed or timed out. Check Git status and the remote before retrying. For conflicts, use git rebase --continue or --abort.")
+        return 1
+    }
+    std.sys.Stdio.write_out("Git operation completed.\n")?
+    0
+}

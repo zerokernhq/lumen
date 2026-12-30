@@ -313,7 +313,7 @@ priv fn staged_files(root: str, head: str, tree: str) -> Option<Vec<Change>> nee
     .Some(move files)
 }
 
-priv fn commit_in_progress(root: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+pub fn commit_in_progress(root: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let .Ok(raw) = run_git(root, ["rev-parse", "--absolute-git-dir"]) else { return true }
     let dir = raw.trim()
     for name in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG"] {

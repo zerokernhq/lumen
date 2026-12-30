@@ -1,0 +1,53 @@
+namespace lumen
+
+// Terminal-only. No HTTP route can push, rewrite history, review or merge.
+pub fn remote_action(action: str) -> bool {
+    match action {
+        "--push" | "--rebase" | "--merge" | "--squash" | "--approve" | "--comment" | "--request-changes" => true
+        _ => false
+    }
+}
+
+pub fn remote_help() -> str {
+    "Trusted terminal actions (preview first, repeat with displayed --confirm value):\n  lumen --push DIRECTORY   Push HEAD to upstream without forcing\n  lumen --rebase DIRECTORY BASE   Rebase a clean branch onto a local ref\n  lumen --merge|--squash|--approve URL   GitHub PR or GitLab.com MR\n  lumen --comment URL lumen-notes.json   Publish exported review notes\n  lumen --request-changes URL lumen-notes.json   GitHub only\n"
+}
+
+pub struct RemoteAction { action: str, target: str, arg: str, confirm: str }
+
+pub fn remote_cli(action: str) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let target = std.sys.Env.arg(1) ?? ""
+    let extra = action == "--rebase" || action == "--comment" || action == "--request-changes"
+    let arg = if extra { std.sys.Env.arg(2) ?? "" } else { "" }
+    let index: u64 = if extra { 3 } else { 2 }
+    let confirm = std.sys.Env.arg(index) ?? ""
+    if target.is_empty() || (extra && arg.is_empty()) || std.sys.Env.arg(index + 1).is_some() ||
+        (!confirm.is_empty() && !confirm.starts_with("--confirm=")) {
+        std.sys.Stdio.eprintln(remote_help())
+        return 2
+    }
+    let request = RemoteAction { action: action.clone(), target, arg, confirm }
+    if action == "--push" || action == "--rebase" { return remote_git(request)? }
+    remote_review(request)?
+}
+
+// Recompute every preview parameter on confirmation, including the exact
+// outgoing payload. No saved state, reusable force flag or network listener.
+pub fn remote_confirm(summary: str, confirm: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bytes = std.text.into_bytes(summary.clone())
+    let hash = std.enc.hex_32(std.crypto.sha256(bytes.view_of()))
+    let token = "--confirm=$hash"
+    if confirm == token { return 1 }
+    if !confirm.is_empty() {
+        std.sys.Stdio.eprintln("Confirmation does not match. Review a new preview.")
+        return 2
+    }
+    std.sys.Stdio.write_out("Preview only\n$summary\nRepeat the same command with $token to proceed.\n")?
+    0
+}
+
+pub fn remote_output(cmd: std.sys.Command) -> Option<str> needs { std.sys.Process } {
+    let .Ok(answer) = try std.sys.run_bytes(cmd, 1048576) else { return .None }
+    if answer.timed_out || answer.truncated || answer.status != .Code(0) { return .None }
+    let .Ok(text) = try std.text.from_utf8(answer.stdout) else { return .None }
+    .Some(move text)
+}
