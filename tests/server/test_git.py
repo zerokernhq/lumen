@@ -54,7 +54,7 @@ class GitReader(unittest.TestCase):
         self.addCleanup(server.terminate)
         self.assertEqual(server.stdout.readline().strip(), f"http://127.0.0.1:{self.port}/".encode())
 
-    def git(self, *args):
+    def git(self, *args, text=True):
         return subprocess.run(
             [GIT, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
             cwd=self.root,
@@ -66,7 +66,7 @@ class GitReader(unittest.TestCase):
             },
             check=True,
             capture_output=True,
-            text=True,
+            text=text,
         ).stdout
 
     def request(self, op, status=200, post=False, payload=None, **params):
@@ -205,15 +205,21 @@ class GitReader(unittest.TestCase):
                           '[filter "demo"]\n\tclean = touch marker\n')
         self.start(self.root, edit=True, GIT_CONFIG_GLOBAL=str(config))
         self.file.write_bytes(b"original\r\nworking\r\n")
+        # Avoid a racy index entry so Git can reuse the working copy during diff.
+        os.utime(self.file, (1700000000, 1700000000))
         patch = self.request("diff", path="dir/a b")
         self.assertNotIn("-original", patch)
         self.assertIn("+working", patch)
         self.request("stage", post=True, path="dir/a b")
-        self.assertTrue(self.git("ls-files", "--eol", "--", "dir/a b").startswith("i/lf"))
-        self.assertEqual(self.git("diff", "--cached", "--numstat").strip(), "1\t0\tdir/a b")
+        expected = b"original\nworking\n"
+        self.assertEqual(self.git("cat-file", "blob", ":dir/a b", text=False), expected)
+        stats = self.git("-c", "core.autocrlf=true", "diff", "--cached", "--numstat")
+        self.assertEqual(stats.strip(), "1\t0\tdir/a b")
         preview = json.loads(self.request("preview", post=True))
+        self.assertIn(" original\n+working\n", preview["patch"])
         draft = {key: preview[key] for key in ("head", "branch", "tree")}
         self.request("commit", post=True, payload=dict(draft, message="user defaults"))
+        self.assertEqual(self.git("cat-file", "blob", "HEAD:dir/a b", text=False), expected)
         self.assertEqual(self.git("log", "-1", "--format=%an"), "Reader\n")
         (self.root / ".gitattributes").write_text("new filter=demo\n")
         self.assertIn("filter", self.request("stage", 409, post=True, path="new"))
