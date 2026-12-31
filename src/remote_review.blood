@@ -58,6 +58,18 @@ priv fn review_head(is_lab: bool, raw: str) -> Option<(str, str)> {
     .Some((pr.head.sha, "${pr.base.ref} (${pr.base.sha})"))
 }
 
+// Review paths are sent as JSON metadata. They never select local files.
+priv fn review_path(path: str) -> bool {
+    if path.len() > 4096 || path.contains("\\") { return false }
+    for c in path.chars() {
+        if c < ' ' || c == 127 { return false }
+    }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    !path.is_empty()
+}
+
 priv fn notes_payload(file: str, url: str, sha: str, request: bool, is_lab: bool) -> Option<Publication> needs { std.sys.Fs } {
     let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(file, 65536) else { return .None }
     let text = std.text.from_utf8_slice(bytes.view_of()) ?? ""
@@ -66,7 +78,7 @@ priv fn notes_payload(file: str, url: str, sha: str, request: bool, is_lab: bool
     let body = ""
     for note in notes {
         if note.resolved ?? false { continue }
-        if (note.head ?? "") != sha || note.patch != url || !allowed(note.path) || note.line == 0 || note.text.trim().is_empty() || note.text.contains("\0") { return .None }
+        if (note.head ?? "") != sha || note.patch != url || !review_path(note.path) || note.line == 0 || note.text.trim().is_empty() || note.text.contains("\0") { return .None }
         let side = if note.removed ?? false { "LEFT" } else { "RIGHT" }
         if is_lab {
             // Quote every line. A draft starting with a GitLab quick action
@@ -135,7 +147,7 @@ priv fn published(is_lab: bool, action: str, sha: str, response: str) -> bool {
 pub fn remote_review(request: RemoteAction) -> u8
     needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
     let action = request.action
-    let target = request.target
+    let target = review_url(request.target)
     let is_lab = target.starts_with("https://gitlab.com/")
     if (is_lab && action == "--request-changes") || (!is_lab && !target.starts_with("https://github.com/")) {
         std.sys.Stdio.eprintln(remote_help())

@@ -578,6 +578,7 @@ function tree(quick = false) {
   const q = filter.value.trim().toLowerCase();
   if (q || quick) {
     const hits = [];
+    let total = 0;
     for (const path of paths) {
       const name = path.toLowerCase();
       if (q.endsWith("/") && !name.startsWith(q)) continue;
@@ -587,6 +588,7 @@ function tree(quick = false) {
         if (pos < 0) break;
       }
       if (q && pos < 0) continue;
+      total++;
       const r = recent.indexOf(path);
       const rank = (name.includes(q) ? 0 : 5000) + (r < 0 ? 100 : r) + pos;
       if (hits.length === 100 && hits[99].rank <= rank) continue;
@@ -597,6 +599,10 @@ function tree(quick = false) {
     }
     for (const { path } of hits) list.append(entry(path, path));
     if (!hits.length) list.append(element("p", "No files found"));
+    else if (total > hits.length)
+      list.append(
+        element("p", "Showing 100 of " + formatCount(total) + " files"),
+      );
   } else folder(list, paths, "");
   $("tree").replaceChildren(list);
   $("tree")
@@ -705,15 +711,26 @@ for (const b of document.querySelectorAll(".modes button"))
     revealPanel();
     side(b.id);
   };
-const token =
-  /(\/\/.*|#.*)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`)|(\b(?:as|assert|async|await|break|case|class|const|continue|def|defer|else|enum|export|fails|false|fn|for|from|func|function|if|impl|import|in|interface|let|loop|match|move|mut|namespace|needs|new|null|package|priv|provide|pub|return|struct|switch|test|true|type|var|while)\b)|(\b\d+(?:\.\d+)?\b)|(\b\w+(?=\())/g;
+const codeTokens =
+  /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`)|(\b(?:as|assert|async|await|break|case|class|const|continue|def|defer|else|enum|export|fails|false|fn|for|from|func|function|if|impl|import|in|interface|let|loop|match|move|mut|namespace|needs|new|null|package|priv|provide|pub|return|struct|switch|test|true|type|var|while)\b)|(\b\d+(?:\.\d+)?\b)|(\b\w+(?=\())/;
+function syntax(comments) {
+  return new RegExp("(" + comments.source + ")|" + codeTokens.source, "g");
+}
+const token = syntax(/\/\/.*|#.*/);
+const cssToken = syntax(/\/\*.*?\*\//);
+const sqlToken = syntax(/--.*/);
 function paint(code, text) {
   if (text.length > 4096) {
     code.textContent = text;
     return;
   }
   let cursor = 0;
-  for (const part of text.matchAll(token)) {
+  const pattern = /\.s?css$/i.test(file)
+    ? cssToken
+    : /\.sql$/i.test(file)
+      ? sqlToken
+      : token;
+  for (const part of text.matchAll(pattern)) {
     const kind = part[1]
       ? "comment"
       : part[2]
@@ -1022,7 +1039,8 @@ function render(force = false) {
     );
     if (note) {
       if (!note.resolved) number.className = "annotated";
-      number.title = note.text;
+      number.title = noteLabel(note);
+      if (noteChanged(note)) number.append("!");
     }
     if (
       notes.some(
@@ -1128,6 +1146,26 @@ viewer.onwheel = (e) => {
 function formatCount(n) {
   return n < 1000 ? String(n) : String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
+let lineTimer,
+  nextLineUpdate = 0;
+function updateLineURL() {
+  clearTimeout(lineTimer);
+  if (!file) return;
+  const url = fileURL(file, current + 1);
+  if (location.search === url) return;
+  const delay = nextLineUpdate - performance.now();
+  if (delay > 0) {
+    lineTimer = setTimeout(updateLineURL, delay);
+    return;
+  }
+  nextLineUpdate = performance.now() + 400;
+  try {
+    history.replaceState(history.state, "", url);
+  } catch (error) {
+    // Browsers may rate-limit history writes. Keep scrolling and rendering.
+    if (error.name !== "SecurityError") throw error;
+  }
+}
 function jump(i) {
   showSelection(null);
   if (!lines.length) return;
@@ -1146,8 +1184,7 @@ function jump(i) {
     viewer.scrollTop = Math.max(0, top - viewer.clientHeight / 3);
   if (file) {
     positions.set(file, current + 1);
-    const url = fileURL(file, current + 1);
-    if (location.search !== url) history.replaceState(history.state, "", url);
+    updateLineURL();
   }
   render(true);
   if (extra) {
@@ -1453,6 +1490,14 @@ function commandHelp(title, ...items) {
   help.append(element("summary", title), body);
   return help;
 }
+function noteChanged(note) {
+  return (
+    !note.patch && note.path === file && revision && note.revision !== revision
+  );
+}
+function noteLabel(note) {
+  return (noteChanged(note) ? "File changed · " : "") + note.text;
+}
 function showNotes() {
   const add = button("Add a note", addNote);
   add.prepend(glyph("note-pencil", 16));
@@ -1484,7 +1529,7 @@ function showNotes() {
         ":" +
         lineLabel(note) +
         " · " +
-        note.text,
+        noteLabel(note),
       () =>
         note.patch ? editNote(note) : openFile(note.path, note.line, true),
     );
@@ -1499,6 +1544,14 @@ function showNotes() {
       element("p", "Notes stay in this browser for this workspace."),
     );
   else results.append(button("Export notes", () => downloadNotes(notes)));
+  const previous = workspace.split("-").slice(0, 3).join("-");
+  if (workspace && !read(workspace + ":restored", false)) {
+    const earlier = read(previous + ":notes", []);
+    if (earlier.length)
+      results.append(
+        button("Restore earlier notes", () => restoreNotes(earlier)),
+      );
+  }
   if (!agent && !document.body.hasAttribute("data-shared")) {
     const windows = /^Win/i.test(
       navigator.userAgentData?.platform || navigator.platform,
@@ -1536,7 +1589,7 @@ function nextNote(back) {
     list[0];
   sourceView();
   jump(n.line - 1);
-  notify(n.text.slice(0, 100));
+  notify(noteLabel(n).slice(0, 100));
 }
 function downloadNotes(items) {
   const url = URL.createObjectURL(
@@ -1576,16 +1629,106 @@ function fixLabel(note) {
   if (proposal.error) return "Review error";
   return proposal.body !== undefined ? "Review fix" : "View request";
 }
-function updateNote(note, value) {
-  const next = notes.filter((n) => n !== note);
-  if (value) next.push(value);
-  if (!write(workspace + ":notes", next)) return false;
-  if (value && patchContexts.has(note))
-    patchContexts.set(value, patchContexts.get(note));
-  notes = next;
+// A save changes one location, never a snapshot of the other tabs' notes.
+function noteKey(note) {
+  return (
+    workspace +
+    ":note:" +
+    JSON.stringify([
+      note.path,
+      note.line,
+      note.endLine || note.line,
+      note.patch,
+      note.fingerprint,
+      note.head,
+      !!note.removed,
+    ])
+  );
+}
+function storedNotes() {
+  const prefix = "lumen:" + workspace + ":note:";
+  // Preserve references held by pending suggestions and patch contexts.
+  const known = new Map(notes.map((note) => [JSON.stringify(note), note]));
+  try {
+    const next = [];
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(prefix)) continue;
+      const note = read(key.slice("lumen:".length), null);
+      if (note) next.push(known.get(JSON.stringify(note)) || note);
+    }
+    return next;
+  } catch {
+    notify("Browser storage unavailable");
+    return notes;
+  }
+}
+function refreshNotes() {
   render(true);
   if (mode === "notesBtn") showNotes();
   refreshReview?.();
+}
+window.addEventListener("storage", (event) => {
+  if (
+    workspace &&
+    (!event.key || event.key.startsWith("lumen:" + workspace + ":note:"))
+  ) {
+    notes = storedNotes();
+    refreshNotes();
+  }
+});
+function restoreNotes(earlier) {
+  const body = modal("Restore earlier notes?", "note", "chat-text");
+  const restore = button("Restore notes", () => {
+    for (const note of earlier) {
+      const key = noteKey(note);
+      if (!read(key, null) && !write(key, note)) return;
+    }
+    write(workspace + ":restored", true);
+    notes = storedNotes();
+    refreshNotes();
+    $("dialog").close();
+  });
+  restore.className = "action";
+  body.append(
+    element(
+      "p",
+      "These notes may belong to a different project. Check the export first. Existing notes at the same location will be kept.",
+    ),
+    dialogActions(
+      button("Export earlier notes", () => downloadNotes(earlier)),
+      restore,
+    ),
+  );
+}
+function updateNote(note, value) {
+  const key = noteKey(note);
+  const currentNote = read(key, null);
+  if (JSON.stringify(currentNote) !== JSON.stringify(note.text ? note : null)) {
+    const text =
+      "Note changed in another tab. Copy your draft and reopen the note.";
+    if ($("dialog").open) {
+      const alert = $("body").querySelector("[role=alert]") || element("p", "");
+      alert.setAttribute("role", "alert");
+      alert.textContent = text;
+      $("body").append(alert);
+    } else notify(text);
+    return false;
+  }
+  if (value) {
+    if (!write(key, value)) return false;
+    if (patchContexts.has(note))
+      patchContexts.set(value, patchContexts.get(note));
+  } else {
+    try {
+      localStorage.removeItem("lumen:" + key);
+    } catch {
+      notify("Browser storage unavailable");
+      return false;
+    }
+  }
+  notes = notes.filter((n) => noteKey(n) !== key);
+  if (value) notes.push(value);
+  refreshNotes();
   return true;
 }
 function editNote(note, context) {
@@ -1637,15 +1780,7 @@ function editNote(note, context) {
     hint.setAttribute("aria-hidden", "true");
     actions.append(hint);
   }
-  if (
-    agent &&
-    !note.resolved &&
-    !note.patch &&
-    note.path === file &&
-    loaded &&
-    note.revision &&
-    note.revision !== revision
-  ) {
+  if (loaded && !note.resolved && noteChanged(note)) {
     const attach = button("Use current line", () => {
       const updated = {
         ...note,
@@ -1658,9 +1793,9 @@ function editNote(note, context) {
       attach,
       element(
         "p",
-        "This file changed. Confirm line " +
-          note.line +
-          " before requesting a fix.",
+        "This file changed. Check line " +
+          lineLabel(note) +
+          " before reattaching this note.",
         "agentHint",
       ),
       element(
@@ -1669,7 +1804,7 @@ function editNote(note, context) {
         "agentHint",
       ),
     );
-    attach.disabled = note.line > lines.length;
+    attach.disabled = (note.endLine || note.line) > lines.length;
   } else if (agent && !note.resolved) {
     const ask = button("Ask " + agent, async () => {
       if (proposal) return reviewFix(proposal);
@@ -1731,7 +1866,7 @@ function addNote() {
       path: file,
       line,
       ...(endLine > line ? { endLine } : {}),
-      ...(editable ? { revision } : {}),
+      revision,
       text: "",
     },
   );
@@ -2191,8 +2326,15 @@ async function readText(response, line, signal) {
   chunks.push(decoder.decode());
   return chunks.join("");
 }
-async function openFile(path, line = 1, push = false, restore = null) {
+async function openFile(
+  path,
+  line = 1,
+  push = false,
+  restore = null,
+  fallback = [],
+) {
   if (!path) return;
+  clearTimeout(lineTimer);
   if (file && loaded) positions.set(file, current + 1);
   const image = imagePath(path);
   line = Math.max(1, Math.min(1000000, line));
@@ -2297,6 +2439,14 @@ async function openFile(path, line = 1, push = false, restore = null) {
       lines = [];
       remap();
       render(true);
+      if (
+        fallback.length &&
+        (response.status === 415 || response.status === 413)
+      ) {
+        tabs = tabs.filter((p) => p !== path);
+        recent = recent.filter((p) => p !== path);
+        return openFile(fallback[0], 1, false, null, fallback.slice(1));
+      }
       if (response.status === 415)
         return message("Only UTF-8 text files can be displayed");
       if (response.status === 413) return message("File exceeds 16 MiB");
@@ -2323,6 +2473,8 @@ async function openFile(path, line = 1, push = false, restore = null) {
     resetLayout();
     jump(selected);
     loaded = true;
+    if (mode === "notesBtn") showNotes();
+    if (notes.some(noteChanged)) notify("File changed · check note locations");
     drawMap();
     if (restore !== null) {
       viewer.scrollTop = restore.top;
@@ -2381,14 +2533,18 @@ async function readReviewDetails() {
   return null;
 }
 async function openDefaultFile() {
-  const path =
-    recent[0] ||
-    ["main.blood", "main.go", "src/main.blood", "README.md"].find((p) =>
-      paths.includes(p),
-    ) ||
-    paths[0];
-  if (!path) return message("No visible files in this workspace");
-  await openFile(path, positions.get(path) || 1);
+  if (recent[0]) return openFile(recent[0], positions.get(recent[0]) || 1);
+  if (!paths.length) return message("No visible files in this workspace");
+  // Only probe a bounded set on a fresh visit. Explicit choices still show errors.
+  const preferred = [
+    "main.blood",
+    "main.go",
+    "src/main.blood",
+    "README.md",
+  ].find((p) => paths.includes(p));
+  const path = preferred || paths[0];
+  const fallback = paths.slice(0, 8).filter((p) => p !== path);
+  return openFile(path, 1, false, null, fallback);
 }
 async function index() {
   const finish = busy();
@@ -2441,8 +2597,9 @@ async function index() {
     const truncated = response.headers.get("X-Index-Limit") === "true";
     $("fileCount").textContent =
       formatCount(paths.length) + (truncated ? "+" : "") + " files";
-    if (truncated) notify("Index limited to 150,000 entries");
-    if (firstVisit || !proposal) notes = read(workspace + ":notes", []);
+    if (truncated)
+      notify("Some files were omitted at the index, path or depth limit");
+    notes = storedNotes();
     const session = read(workspace + ":session", {});
     const available = new Set(paths);
     tabs = [

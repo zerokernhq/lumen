@@ -45,7 +45,7 @@ priv layer AgentStream(watch: std.sync.Shared<std.sync.Mutex<Watch>>): http.Stre
     fn on_upgrade_detach(move detached: http.DetachedConn) { let _ = http.DetachedConn.into_raw(move detached) }
 }
 
-pub fn agent_server(listener: std.os.Fd, pending: std.sync.Shared<std.sync.Mutex<Pending>>) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict } {
+pub fn agent_server(listener: std.os.Fd, signals: std.sys.SignalWatcher, pending: std.sync.Shared<std.sync.Mutex<Pending>>) needs { http.App, std.sys.Signals, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict } {
     std.sys.Net.set_nonblocking(listener, true)?
     let watch = std.sync.Shared.new_mutex<Watch>(Watch { id: .None, token: "" })
     defer std.sync.Shared.release_mutex<Watch>(move watch)
@@ -55,12 +55,16 @@ pub fn agent_server(listener: std.os.Fd, pending: std.sync.Shared<std.sync.Mutex
         let options = http.ServeOptions {}
         let reactor = http.Reactor.open(options.config, t.listener, options.max_conns)?
         defer reactor.close_sockets(t)
+        let signal_fd = std.sys.Signals.poll_fd(signals)
+        if signal_fd is .Some(fd) { reactor.watch_signal_fd(fd)? }
+        defer { if signal_fd is .Some(fd) { reactor.unwatch_signal_fd(fd) } }
         let clock = http.DateCache.new()
         let previous = ""
         let finishing = false
         loop {
-            let wait: Option<u64> = if reactor.stream_count() > 0 { .Some(100) } else { .None }
+            let wait: Option<u64> = if reactor.stream_count() > 0 || signal_fd.is_none() { .Some(100) } else { .None }
             reactor.wait_until(std.sys.Clock.now() / 1_000_000, wait)?
+            if std.sys.Signals.try_recv(signals)?.is_some() { return }
             let now = clock.now()
             reactor.dispatch_stream_service_sockets(t, router, now)?
             if reactor.stream_count() == 0 {

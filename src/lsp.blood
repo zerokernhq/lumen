@@ -79,6 +79,9 @@ pub fn lsp_response(root: Root, req: http.Request, jobs: std.sync.Channel<Symbol
     let program = std.sys.Env.var("LUMEN_LSP") ?? if name.is_empty() { "" } else { std.sys.which(name, .BinaryOnly) ?? "" }
     if !std.path.is_abs_in(std.path.host_flavor(), program) ||
         (std.os.target() is .Windows && !program.ascii_lower_str().ends_with(".exe")) {
+        if std.os.target() is .Windows {
+            return http.Response.text(422, "Set LUMEN_LSP to a full .exe path. Windows command scripts are not supported.")
+        }
         return http.Response.text(422, "No language server found. Set LUMEN_LSP to its absolute executable path.")
     }
     let text = std.bytes.Bytes.into_str(move data) ?? ""
@@ -111,7 +114,7 @@ priv fn language_command(program: str, directory: str) -> std.sys.Command needs 
         if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
     }
     cmd.env = .Some(move env)
-    cmd.timeout_ns = 90_000_000_000
+    cmd.timeout_ns = 900_000_000_000
     cmd
 }
 
@@ -145,20 +148,20 @@ pub fn lsp_loop(jobs: std.sync.Channel<SymbolJob>, state: std.sync.Shared<std.sy
         defer child.abort()
         let start = std.sys.Clock.now()
         let session = Session {}
-        let query = job.query.clone()
         loop {
-            let .Ok(answer) = try lsp_query(mut child, mut session, job, query) else {
+            let .Ok(answer) = try lsp_query(mut child, mut session, job) else {
                 lsp_result(state, 502, "Language server did not respond correctly")
                 break
             }
             lsp_result(state, 200, answer)
-            let .Ok(next) = jobs.recv_timeout(15_000_000_000) else { break }
-            if next.root != job.root || next.query.path != job.query.path || next.query.revision != job.query.revision ||
-                std.sys.Clock.now() - start > 60_000_000_000 {
+            let .Ok(next) = jobs.recv_timeout(90_000_000_000) else { break }
+            if next.root != job.root || next.command.program != job.command.program ||
+                (next.query.path == job.query.path && next.query.revision != job.query.revision) ||
+                std.sys.Clock.now() - start > 840_000_000_000 {
                 queued = .Some(move next)
                 break
             }
-            query = next.query.clone()
+            job = move next
         }
     }
 }

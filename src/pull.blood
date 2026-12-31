@@ -14,6 +14,16 @@ priv fn browser_review(url: str) -> bool {
     url.starts_with("https://codeberg.org/") || url.starts_with("https://bitbucket.org/")
 }
 
+pub fn review_url(url: str) -> str {
+    let clean = std.text.strip_suffix(url, "/") ?? url.clone()
+    if clean.starts_with("https://github.com/") || clean.starts_with("https://gitlab.com/") {
+        for suffix in ["/files", "/commits", "/diffs"] {
+            if (try std.text.strip_suffix(clean, suffix)) is .Ok(base) && pull_endpoint(base).is_some() { return base.clone() }
+        }
+    }
+    clean
+}
+
 pub fn pull_endpoint(url: str) -> Option<str> {
     if url.len() > 1024 { return .None }
     if (try std.text.strip_prefix(url, "https://gitlab.com/")) is .Ok(path) {
@@ -177,7 +187,7 @@ priv struct ReviewLink { url: str }
 pub fn public_diff(req: http.Request) -> http.Response {
     let raw = std.text.from_utf8_slice(req.query()) ?? ""
     let .Ok(link) = try http.parse_query<ReviewLink>(raw) else { return http.Response.status(400) }
-    let .Some(endpoint) = pull_endpoint(link.url) else { return http.Response.status(400) }
+    let .Some(endpoint) = pull_endpoint(review_url(link.url)) else { return http.Response.status(400) }
     if browser_review(link.url) { return http.Response.ok(move endpoint) }
     if link.url.starts_with("https://gitlab.com/") {
         return http.Response.ok("https://gitlab.com/api/v4/$endpoint")

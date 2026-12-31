@@ -21,7 +21,7 @@ class GitReader(unittest.TestCase):
         self.git("init", "-b", "main")
         (self.root / "dir").mkdir()
         self.file = self.root / "dir/a b"
-        self.file.write_text("original\n")
+        self.file.write_bytes(b"original\n")
         (self.root / "gone").write_text("old\n")
         self.git("add", ".")
         self.git("commit", "-m", "initial")
@@ -37,14 +37,15 @@ class GitReader(unittest.TestCase):
         (self.root / ".env").write_text("hidden\n")
         self.start(self.root)
 
-    def start(self, root, edit=False, binary=GIT):
+    def start(self, root, edit=False, binary=GIT, **env):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             self.port = sock.getsockname()[1]
         server = subprocess.Popen(
             ["./lumen", root, str(self.port), "--git", *(["--edit"] if edit else [])],
             stdout=subprocess.PIPE,
-            env={**os.environ, "LUMEN_GIT": binary},
+            env={**os.environ, "LUMEN_GIT": binary, "GIT_CONFIG_NOSYSTEM": "1",
+                 "GIT_CONFIG_GLOBAL": os.devnull, "XDG_CONFIG_HOME": str(self.root / ".xdg"), **env},
         )
         self.addCleanup(server.stdout.close)
         self.addCleanup(server.wait, timeout=5)
@@ -86,6 +87,7 @@ class GitReader(unittest.TestCase):
                 connection.request("GET", "/api/git?" + query)
             response = connection.getresponse()
             self.assertEqual(response.status, status, (op, params))
+            self.headers = response.headers
             return response.read().decode()
         finally:
             connection.close()
@@ -95,6 +97,7 @@ class GitReader(unittest.TestCase):
         before = index.read_bytes()
         changes = json.loads(self.request("status"))
         self.assertEqual(changes["branch"], "feature/test")
+        self.assertEqual(changes["hidden"], 1)
         self.assertCountEqual(changes["files"], [
             {"path": "dir/a b", "status": "M", "staged": False, "unstaged": True},
             {"path": "gone", "status": "D", "staged": False, "unstaged": True},
@@ -129,7 +132,11 @@ class GitReader(unittest.TestCase):
             self.request("compare", 400, base=base)
             self.request("diff", 400, path="gone", base=base)
         self.file.write_bytes(b"x" * 2_000_000)
+        self.assertGreater(len(self.request("diff", path="dir/a b")), 2_000_000)
+        self.file.write_bytes(b"x" * 4_194_304)
         self.request("diff", 413, path="dir/a b")
+        self.file.write_bytes(b"latin-1: \xe9\n")
+        self.assertIn("not UTF-8", self.request("diff", 415, path="dir/a b"))
         self.git("config", "filter.demo.clean", "cat")
         self.request("status", 409)
 
@@ -150,7 +157,9 @@ class GitReader(unittest.TestCase):
         self.git("commit", "-m", "private")
         hidden_id = self.git("rev-parse", "HEAD").strip()
         self.assertEqual(self.request("commit", base=hidden_id), "")
+        self.assertEqual(self.headers["X-Lumen-Hidden"], "1")
         review = json.loads(self.request("review", base="main"))
+        self.assertEqual(review["hidden"], 1)
         self.assertEqual(review["files"], [{"path": "committed", "status": "A", "staged": False, "unstaged": False}])
         self.assertIn("+on branch", self.request("reviewDiff", path="committed", base="main"))
         self.assertEqual(self.request("reviewDiff", path="dir/a b", base="main"), "")
@@ -161,6 +170,70 @@ class GitReader(unittest.TestCase):
         patch = self.request("commit", base=self.git("rev-parse", "HEAD").strip())
         self.assertIn("+untracked", patch)
         self.assertNotIn("hidden", patch)
+        self.assertEqual(self.headers["X-Lumen-Hidden"], "1")
+
+    def test_workflow_and_generated_changes_are_counted(self):
+        for name in [".github/workflows", "dist", "target", "node_modules"]:
+            folder = self.root / name
+            folder.mkdir(parents=True)
+            (folder / "change.yml").write_text("private change\n")
+            self.git("add", "-f", name)
+        self.git("commit", "-m", "change CI")
+        head = self.git("rev-parse", "HEAD").strip()
+        self.assertEqual(self.request("commit", base=head), "")
+        self.assertEqual(self.headers["X-Lumen-Hidden"], "4")
+        self.assertEqual(json.loads(self.request("compare", base="main"))["hidden"], 4)
+
+    def test_large_commit_and_branch_names(self):
+        branch = "deps/pkg@2+3#é"
+        self.git("branch", branch)
+        self.assertIn(branch, self.request("refs").splitlines())
+        self.assertIn("+working", self.request("diff", path="dir/a b", base=branch))
+        for i in range(600):
+            (self.root / ("component-" + "x" * 40 + str(i))).write_text("change\n")
+        self.git("add", "component-*")
+        self.git("commit", "-m", "many files")
+        patch = self.request("commit", base=self.git("rev-parse", "HEAD").strip())
+        self.assertEqual(patch.count("diff --git "), 600)
+
+    def test_staging_uses_line_endings_and_identity_without_running_filters(self):
+        config = self.root / ".testconfig"
+        config.write_text("[core]\n\tautocrlf = true\n"
+                          "[user]\n\tname = Reader\n\temail = reader@example.invalid\n"
+                          '[filter "demo"]\n\tclean = touch marker\n')
+        self.start(self.root, edit=True, GIT_CONFIG_GLOBAL=str(config))
+        self.file.write_bytes(b"original\r\nworking\r\n")
+        patch = self.request("diff", path="dir/a b")
+        self.assertNotIn("-original", patch)
+        self.request("stage", post=True, path="dir/a b")
+        self.assertEqual(self.git("diff", "--cached", "--numstat").strip(), "1\t0\tdir/a b")
+        preview = json.loads(self.request("preview", post=True))
+        draft = {key: preview[key] for key in ("head", "branch", "tree")}
+        self.request("commit", post=True, payload=dict(draft, message="user defaults"))
+        self.assertEqual(self.git("log", "-1", "--format=%an"), "Reader\n")
+        (self.root / ".gitattributes").write_text("new filter=demo\n")
+        self.assertIn("filter", self.request("stage", 409, post=True, path="new"))
+        self.assertFalse((self.root / "marker").exists())
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+
+    def test_stage_refuses_missing_filter_driver(self):
+        self.start(self.root, edit=True)
+        for name in ["lfs", "unspecified", "unset"]:
+            (self.root / ".gitattributes").write_text(f"new filter={name}\n")
+            self.assertIn("filter", self.request("stage", 409, post=True, path="new"))
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+
+    def test_system_signing_and_local_overrides(self):
+        config = self.root / ".system"
+        config.write_text("[commit]\n\tgpgSign = true\n[core]\n\tautocrlf = true\n")
+        self.start(self.root, edit=True, GIT_CONFIG_SYSTEM=str(config), GIT_CONFIG_NOSYSTEM="0")
+        self.git("config", "core.autocrlf", "false")
+        self.file.write_bytes(b"original\r\n")
+        self.assertIn("-original", self.request("diff", path="dir/a b"))
+        self.git("add", "new")
+        self.assertIn("signed commit", self.request("preview", 409, post=True))
+        self.git("config", "commit.gpgSign", "false")
+        self.assertIn("+untracked", json.loads(self.request("preview", post=True))["patch"])
 
     def test_staging(self):
         self.request("stage", 403, post=True, path="new")
@@ -215,6 +288,7 @@ class GitReader(unittest.TestCase):
             [(f["path"], f["status"]) for f in preview.pop("files")],
             [("new", "A"), ("dir/a b", "M"), ("gone", "D")],
         )
+        self.assertIn("+working", preview.pop("patch"))
         return dict(preview, message="local change")
 
     def test_commit_staged_only(self):
@@ -222,6 +296,9 @@ class GitReader(unittest.TestCase):
         self.request("commit", 403, post=True)
         draft = self.prepare_commit()
         self.file.write_text("unstaged edit")
+        patch = json.loads(self.request("preview", post=True))["patch"]
+        self.assertIn("+working", patch)
+        self.assertNotIn("unstaged edit", patch)
         self.request("commit", 400, post=True, payload=dict(draft, message="  "))
         self.request("commit", 400, post=True, payload=dict(draft, message="A" * 8193))
         self.request("commit", 400, post=True, payload=dict(draft, message="invalid\0"))

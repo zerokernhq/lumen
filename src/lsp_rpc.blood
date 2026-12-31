@@ -90,17 +90,29 @@ priv fn root_uri(directory: str) -> str {
     uri
 }
 
-priv fn lsp_query(mut child: std.sys.IoChild, mut session: Session, job: SymbolJob, query: SymbolQuery) -> str needs { std.sys.Clock } fails { std.sys.IoError } {
-    session.deadline = std.sys.Clock.now() + 12_000_000_000
+priv fn lsp_query(mut child: std.sys.IoChild, mut session: Session, job: SymbolJob) -> str needs { std.sys.Clock } fails { std.sys.IoError } {
+    let query = job.query
     let root = root_uri(job.root)
     let base = std.json.encode(root)
     if session.id == 0 {
-        session.uri = root.clone()
-        std.enc.push_percent(mut session.uri, query.path, .Path)
+        // Indexing large projects can take longer than a normal symbol lookup.
+        session.deadline = std.sys.Clock.now() + 45_000_000_000
         let init = "{\"processId\":null,\"rootUri\":$base,\"capabilities\":{\"general\":{\"positionEncodings\":[\"utf-16\"]},\"textDocument\":{\"publishDiagnostics\":{},\"callHierarchy\":{}}}}"
         let response = exchange(mut child, mut session, "initialize", init)?
         if response.is_null() { fail std.sys.io(.Invalid, "LSP initialization") }
         frame(mut child, r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#)?
+    }
+    session.deadline = std.sys.Clock.now() + 12_000_000_000
+    let document = root.clone()
+    std.enc.push_percent(mut document, query.path, .Path)
+    if session.uri != document {
+        if !session.uri.is_empty() {
+            let old = std.json.encode(session.uri)
+            frame(mut child, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":$old}}}")?
+            session.diagnostics = "[]"
+            session.published = false
+        }
+        session.uri = move document
         let uri = std.json.encode(session.uri)
         let lang = std.json.encode(job.language)
         let text = std.json.encode(job.text)

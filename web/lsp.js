@@ -137,7 +137,8 @@
       "X-Workspace": workspace,
       "Content-Type": "application/json",
     };
-    const signal = AbortSignal.timeout(15000);
+    const signal = AbortSignal.timeout(62000);
+    let delay = 65;
     for (;;) {
       const response = await localAPI("/api/lsp", {
         method: "POST",
@@ -154,7 +155,8 @@
       const data = await response.json();
       if (response.status !== 202) return data;
       body = data;
-      await new Promise((done) => setTimeout(done, 65));
+      await new Promise((done) => setTimeout(done, delay));
+      delay = Math.min(delay + 25, 400);
     }
   }
   function tip(text, event) {
@@ -286,6 +288,10 @@
     if (running) await running.catch(() => {});
     if (issued !== request || running || (event && hover !== event)) return;
     const finish = event ? () => {} : busy();
+    const progress = setTimeout(() => {
+      if (!event && issued === request)
+        notify("Still waiting for the language server");
+    }, 4000);
     try {
       const data = await (running = query(op, point));
       if (
@@ -300,6 +306,7 @@
     } catch (e) {
       if (!event && issued === request) notify(e.message);
     } finally {
+      clearTimeout(progress);
       running = null;
       finish();
     }

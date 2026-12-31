@@ -38,19 +38,20 @@ pub fn launch_options() -> Option<Launch> needs { std.sys.Env, std.sys.Stdio } {
             options.share = arg[8..arg.len()].clone()
             if private_address(options.share).is_none() { return .None }
         } else if arg.starts_with("--checkout=") && options.pull.is_empty() {
-            let url = arg[11..arg.len()]
+            let url = review_url(arg[11..arg.len()].clone())
             if !(url.starts_with("https://github.com/") || url.starts_with("https://gitlab.com/")) || pull_endpoint(url).is_none() { return .None }
             options.checkout = true
             options.pull = url.clone()
         } else if (arg.starts_with("--pr=") || arg.starts_with("--mr=")) && options.pull.is_empty() && arg.len() > 5 {
-            options.pull = arg[5..arg.len()].clone()
+            options.pull = review_url(arg[5..arg.len()].clone())
         } else if !arg.starts_with("-") && !has_target && !arg.is_empty() {
             has_target = true
             if arg.starts_with("https://") {
                 if !options.pull.is_empty() { return .None }
-                if pull_endpoint(arg).is_none() { return .None }
+                let url = review_url(arg)
+                if pull_endpoint(url).is_none() { return .None }
                 options.public_review = true
-                options.pull = move arg
+                options.pull = move url
             } else { options.target = move arg }
         } else if !has_port {
             let text = if arg == "--port" || arg == "-port" {
@@ -125,7 +126,13 @@ priv fn file_root(path: str, relative: bool) -> str needs { std.sys.Fs } {
 pub fn resolve_target(target: str) -> Option<(str, str)> needs { std.sys.Fs } {
     if target.is_empty() || target == "." { return .Some((".", "")) }
     let (file, line) = split_target(target)
-    let .Ok(info) = try std.sys.Fs.stat(file) else { return .None }
+    // A trailing separator makes lstat follow the last directory symlink.
+    let end = file.len()
+    while end > 1 && (file.byte(end-1) == '/' || (std.os.target() is .Windows && file.byte(end-1) == '\\')) {
+        if std.path.is_root_in(std.path.host_flavor(), file[0..end]) { break }
+        end -= 1
+    }
+    let .Ok(info) = try std.sys.Fs.stat(file[0..end]) else { return .None }
     if info.kind == .Dir && line == 0 { return .Some((move file, "")) }
     if info.kind != .File { return .None }
     let .Ok(absolute) = try std.sys.Fs.resolve(file) else { return .None }
@@ -186,6 +193,19 @@ pub fn browser_command(url: str) -> Option<std.sys.Command> needs { std.sys.Stdi
 }
 
 pub fn open_browser(cmd: std.sys.Command) needs { std.sys.Process, std.sys.Stdio } {
-    if (try std.sys.run_bytes(cmd, 4096)) is .Ok(result) && result.status == .Code(0) { return }
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stdout = .Null
+    options.stderr = .Null
+    options.detached = true
+    if (try std.sys.spawn_io(cmd, options)) is .Ok(child) {
+        // Reap short-lived openers, but never terminate a running browser at shutdown.
+        let status = child.wait_within(std.u64.MAX) ?? .None
+        match std.sys.IoChild.detach(move child) {
+            .Err(std.sys.IoDetachError { child: leftover, error: _ }) => leftover.abort(),
+            .Ok(_) => ()
+        }
+        if status.is_none() || status == .Some(.Code(0)) { return }
+    }
     std.sys.Stdio.eprintln("Could not launch the browser. Open the printed URL manually.")
 }

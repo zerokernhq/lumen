@@ -64,7 +64,7 @@ pub fn agent_config(agent: str, program: str) -> std.sys.Command needs { std.sys
     let extra: Vec<str> = if agent == "codex" {
         ["CODEX_HOME", "CODEX_API_KEY"]
     } else if agent == "claude" {
-        ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
+        ["ANTHROPIC_API_KEY"]
     } else {
         ["LUMEN_AGENT_TOKEN", "LUMEN_MODEL"]
     }
@@ -187,7 +187,9 @@ priv fn answer(cmd: std.sys.Command, job: Job, pending: std.sync.Shared<std.sync
     let result = try invoke_agent(cmd, prompt, pending)
     if result is .Err(error) && error.kind == .TimedOut { return (504, "Agent timed out") }
     let output = match move result { .Ok(s) => s, .Err(_) => "" }
-    let invalid = "No valid suggestion. Check agent setup and sign-in."
+    let invalid = if cmd.args.contains("--bare") {
+        "No valid suggestion. Check Claude setup and ANTHROPIC_API_KEY. Bare mode does not use your subscription login."
+    } else { "No valid suggestion. Check agent setup and sign-in." }
     let changes: Vec<Suggestion> = if job.batch {
         let .Ok(list) = try std.json.decode<Vec<Suggestion>>(reply_json(output)) else { return (502, invalid) }
         if list.len() != job.contexts.len() { return (502, "Expected one suggestion per comment") }
@@ -219,7 +221,10 @@ priv fn poll(root: Root, pending: std.sync.Shared<std.sync.Mutex<Pending>>, tick
         out
     })
     if result.status == 0 { return http.Response.text(404, "Suggestion expired") }
-    if result.status == 202 { return http.Response.json(202, ticket) }
+    if result.status == 202 {
+        return http.Response.json(202, ticket).with_header("X-Agent-Bytes", "${result.received}")
+            .with_header("X-Agent-Started", if result.started { "true" } else { "false" })
+    }
     if result.status != 200 { return http.Response.text(result.status, result.body) }
     for check in result.revisions {
         let current = open_file(root, check.path)?

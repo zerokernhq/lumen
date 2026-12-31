@@ -133,6 +133,17 @@ else:
         (self.root / "error").touch()
         self.call("--approve", PR, self.preview("--approve", PR), ok=False)
 
+    def test_review_paths_are_metadata_not_workspace_reads(self):
+        self.fake_forge()
+        notes = self.root / "notes.json"
+        for url in [PR, MR]:
+            draft = dict(path=".github/workflows/check.yml", line=1, text="check", patch=url, head=HEAD)
+            notes.write_text(json.dumps([draft, dict(draft, path="dist/app.js")]))
+            self.assertIn(".github/workflows/check.yml", self.call("--comment", url, notes))
+            for path in ["../outside", "a/../bad", "/absolute", "multi\nline"]:
+                notes.write_text(json.dumps([dict(draft, path=path)]))
+                self.call("--comment", url, notes, ok=False)
+
     def test_notes_require_reviewed_head_and_ignore_resolved(self):
         self.fake_forge()
         notes = self.root / "lumen-notes.json"
@@ -191,6 +202,14 @@ else:
         self.call("--push", ".", token, ok=False)
         self.call("--push", ".", self.preview("--push", "."))
         self.assertEqual(run("rev-parse", "origin/main"), run("rev-parse", "HEAD"))
+        run("commit", "--allow-empty", "-m", "remote advances")
+        run("push")
+        run("reset", "--soft", "HEAD^")
+        rejected = self.preview("--push", ".")
+        result = subprocess.run([BINARY, "--push", ".", rejected], env=self.env, cwd=self.root,
+                                capture_output=True, timeout=15, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("non-fast-forward", result.stderr)
         run("switch", "topic")
         token = self.preview("--rebase", ".", "main")
         self.call("--rebase", ".", "main", token)

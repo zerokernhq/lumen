@@ -440,3 +440,14 @@ dialog ::selection {
   color: var(--bg);
   background: var(--accent);
 }
+#dialog[data-kind="commit"] {
+  width: min(820px, calc(100% - 24px));
+}
+.stagedDiff {
+  flex: none;
+  max-height: 38dvh;
+  overflow: auto;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--bg);
+}

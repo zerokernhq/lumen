@@ -14,7 +14,7 @@ pub fn remote_help() -> str {
 
 pub struct RemoteAction { action: str, target: str, arg: str, confirm: str }
 
-pub fn remote_cli(action: str) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+pub fn remote_cli(action: str) -> u8 needs { GitEnv, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let target = std.sys.Env.arg(1) ?? ""
     let extra = action == "--rebase" || action == "--comment" || action == "--request-changes"
     let arg = if extra { std.sys.Env.arg(2) ?? "" } else { "" }
