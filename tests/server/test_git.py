@@ -9,6 +9,8 @@ from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlencode
 
+from fixture import write_cli
+
 GIT = shutil.which("git")
 
 
@@ -205,7 +207,9 @@ class GitReader(unittest.TestCase):
         self.file.write_bytes(b"original\r\nworking\r\n")
         patch = self.request("diff", path="dir/a b")
         self.assertNotIn("-original", patch)
+        self.assertIn("+working", patch)
         self.request("stage", post=True, path="dir/a b")
+        self.assertTrue(self.git("ls-files", "--eol", "--", "dir/a b").startswith("i/lf"))
         self.assertEqual(self.git("diff", "--cached", "--numstat").strip(), "1\t0\tdir/a b")
         preview = json.loads(self.request("preview", post=True))
         draft = {key: preview[key] for key in ("head", "branch", "tree")}
@@ -214,6 +218,21 @@ class GitReader(unittest.TestCase):
         (self.root / ".gitattributes").write_text("new filter=demo\n")
         self.assertIn("filter", self.request("stage", 409, post=True, path="new"))
         self.assertFalse((self.root / "marker").exists())
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+
+    def test_incomplete_config_cannot_stage_raw_crlf(self):
+        config = self.root / ".settings"
+        config.write_text("[core]\n\tautocrlf = true\n")
+        wrapper = self.root / ".git-test.exe"
+        write_cli(wrapper, f"""
+import subprocess, sys
+if "config" in sys.argv and "--null" in sys.argv:
+    sys.exit(0)
+sys.exit(subprocess.call([{GIT!r}, *sys.argv[1:]]))
+""")
+        self.start(self.root, edit=True, binary=str(wrapper), GIT_CONFIG_GLOBAL=str(config))
+        self.file.write_bytes(b"original\r\nworking\r\n")
+        self.assertIn("settings", self.request("stage", 409, post=True, path="dir/a b"))
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
 
     def test_stage_refuses_missing_filter_driver(self):
