@@ -68,13 +68,17 @@ priv fn git(root: str, args: Vec<str>) -> Result<std.sys.BytesOutput, http.Respo
 
 // Ask Git to resolve precedence, conditional includes and platform defaults.
 // Only carry data settings into the isolated process, never hooks or drivers.
-priv fn git_settings(command: std.sys.Command, mut env: Vec<str>) -> bool needs { GitEnv, std.sys.Process } {
+priv fn git_settings(mut command: std.sys.Command, mut env: Vec<str>) -> bool needs { GitEnv, std.sys.Process } {
     let probe = command.clone()
+    // Git appends command-line settings last. Require this record even when
+    // there are no matching user settings, so a short read cannot disable CRLF conversion.
+    probe.args.push("-c")
+    probe.args.push("lumen.settings=complete")
     probe.args.push("config")
     probe.args.push("--includes")
     probe.args.push("--null")
     probe.args.push("--get-regexp")
-    probe.args.push("^(core\\.(autocrlf|eol|safecrlf|excludesfile|attributesfile)|user\\.(name|email)|commit\\.gpgsign)$")
+    probe.args.push("^(core\\.(autocrlf|eol|safecrlf|excludesfile|attributesfile)|user\\.(name|email)|commit\\.gpgsign|lumen\\.settings)$")
     let config = env.clone()
     for key in ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_GLOBAL"] {
         if GitEnv.var(key) is .Some(value) { config.push("$key=$value") }
@@ -82,19 +86,20 @@ priv fn git_settings(command: std.sys.Command, mut env: Vec<str>) -> bool needs 
     probe.env = .Some(move config)
     let .Ok(answer) = try std.sys.run_bytes(probe, 16384) else { return false }
     if answer.timed_out || answer.truncated { return false }
-    if answer.status == .Code(1) { return true }
     if answer.status != .Code(0) { return false }
     let .Ok(text) = try std.text.from_utf8(answer.stdout) else { return false }
-    let count: u64 = 0
+    if !text.ends_with("lumen.settings\ncomplete\0") { return false }
     for pair in text.split("\0") {
         if pair.is_empty() { continue }
         let split = pair.find("\n") ?? pair.len()
         let value = if split == pair.len() { "true" } else { pair[split + 1..pair.len()].clone() }
-        env.push("GIT_CONFIG_KEY_${count}=${pair[0..split]}")
-        env.push("GIT_CONFIG_VALUE_${count}=$value")
-        count += 1
+        let key = pair[0..split]
+        if key == "lumen.settings" { continue }
+        // Git must fail if the value goes missing. Keep identity and paths off argv.
+        let name = "LUMEN_SETTING_${env.len()}"
+        env.push("$name=$value")
+        command.args.push("--config-env=$key=$name")
     }
-    env.push("GIT_CONFIG_COUNT=$count")
     true
 }
 
@@ -135,7 +140,7 @@ pub fn git_limited(root: str, args: Vec<str>, limit: u64, timeout: u64) -> Resul
         for key in ["HOME", "USERPROFILE", "XDG_CONFIG_HOME"] {
             if GitEnv.var(key) is .Some(value) { env.push("$key=$value") }
         }
-        if !git_settings(cmd, mut env) { return .Err(http.Response.text(409, "Cannot read Git settings. Check your Git configuration.")) }
+        if !git_settings(mut cmd, mut env) { return .Err(http.Response.text(409, "Cannot read Git settings. Check your Git configuration.")) }
     }
     env.push("GIT_CONFIG_NOSYSTEM=1")
     env.push("GIT_CONFIG_GLOBAL=$null_file")
@@ -466,9 +471,8 @@ pub fn stage_response(root: str, req: http.Request) -> http.Response needs { Git
     if query.op == "stage" {
         // Disabled filters (including LFS) would stage raw bytes. Use --all
         // because a driver named "unspecified" looks like an absent attribute.
-        let .Ok(attrs) = run_git(root, ["check-attr", "-z", "--all", "--", path.clone()]) else {
-            return http.Response.text(409, "Cannot verify Git attributes. Stage this file in Git.")
-        }
+        let result = run_git(root, ["check-attr", "-z", "--all", "--", path.clone()])
+        let attrs = match move result { .Ok(value) => value, .Err(error) => { return error } }
         let fields = attrs.split("\0")
         let i: u64 = 1
         while i < fields.len() {
