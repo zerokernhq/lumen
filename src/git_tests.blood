@@ -4,7 +4,7 @@ test "Git status retains spaces and embedded newlines, filters hidden paths" {
     let data = parse_status("## main...origin/main [ahead 1]\0 M src/a b.blood\0?? x\ny\0D  gone\0?? .env\0")
     assert data.branch == "main"
     assert data.upstream == "origin/main" && data.ahead == 1
-    assert data.files.len() == 3
+    assert data.files.len() == 3 && data.hidden == 1
     assert data.files[0].path == "src/a b.blood"
     assert data.files[0].status == "M"
     assert data.files[1].path == "x\ny"
@@ -23,7 +23,7 @@ test "Git status handles an unborn branch and staged plus unstaged changes" {
 }
 
 test "Git accepts only bounded plain ref names or hexadecimal IDs" {
-    for name in ["main", "HEAD", "refs/heads/feature/fix-2", "v1.2.3", "ae787007", "my_branch"] {
+    for name in ["main", "HEAD", "refs/heads/feature/fix-2", "v1.2.3", "ae787007", "my_branch", "pkg/x@1.2+fix#42", "feature/検証"] {
         assert valid_ref(name)
     }
     for name in ["", "-bad", "a..b", ".git", "a/.hidden", "a:b", "x@{1}", "a/~", "x^", ":/text", "x//y", "x/", "bad.lock", "a b", "main\n"] {
@@ -34,7 +34,7 @@ test "Git accepts only bounded plain ref names or hexadecimal IDs" {
 test "Git comparison keeps paths distinct from status records" {
     let changes = parse_comparison("main", "A\0foo bar\0M\0.env\0D\0dir/a\nb\0")
     assert changes.branch == "main"
-    assert changes.files.len() == 2
+    assert changes.files.len() == 2 && changes.hidden == 1
     assert changes.files[0].status == "A"
     assert changes.files[0].path == "foo bar"
     assert changes.files[1].status == "D"

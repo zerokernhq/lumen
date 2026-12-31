@@ -53,6 +53,7 @@ Path({str(self.log)!r}).write_text(json.dumps([sys.argv[1:], sys.stdin.read(), o
         )
         self.addCleanup(server.__exit__, None, None, None)
         self.addCleanup(server.terminate)
+        self.server = server
         origin = f"http://127.0.0.1:{self.port}"
         self.assertIn(origin.encode(), server.stdout.readline())
         response, _ = self.request("files")
@@ -184,6 +185,16 @@ Path({str(self.log)!r}).write_text(json.dumps([sys.argv[1:], sys.stdin.read(), o
         self.suggest(400, line=2)
         self.assertEqual(json.loads(self.suggest(line=1)), self.reply)
 
+    def test_bare_claude_auth(self):
+        self.env.update(ANTHROPIC_API_KEY="example", CLAUDE_CODE_OAUTH_TOKEN="unused")
+        self.start("--agent=claude", "--edit")
+        self.fake("assert os.environ['ANTHROPIC_API_KEY'] == 'example'\n"
+                  "assert 'CLAUDE_CODE_OAUTH_TOKEN' not in os.environ\n"
+                  "print(json.dumps(" + repr(self.reply) + "))")
+        self.assertEqual(json.loads(self.suggest()), self.reply)
+        self.fake("sys.exit(1)")
+        self.assertIn(b"ANTHROPIC_API_KEY", self.suggest(502))
+
     def test_claude(self):
         self.start("--agent=claude", "--edit")
         self.assertEqual(self.provider, "claude")
@@ -232,6 +243,14 @@ Path({str(self.log)!r}).write_text(json.dumps([sys.argv[1:], sys.stdin.read(), o
             self.fake(bad)
             self.assertNotIn(b"private", self.suggest(502))
         self.assertEqual(self.source.read_bytes(), self.original)
+
+    def test_agent_progress_with_git_worker(self):
+        self.start("--edit", "--agent=codex", "--git")
+        self.fake("import time; time.sleep(.5); print(json.dumps(" + repr(self.reply) + "))")
+        _, raw = self.request("suggest", 202, json.dumps(self.payload), self.headers)
+        res, data = self.request("suggest", 202, raw, self.headers | {"Accept": "text/event-stream"})
+        self.assertEqual(res.headers["X-Agent-Bytes"], "0")
+        self.assertEqual(json.loads(self.poll(json.loads(data), 200)), self.reply)
 
     def test_event_stream_reports_real_progress_not_agent_output(self):
         self.start("--edit", "--agent=codex")
@@ -300,3 +319,18 @@ Path({str(self.log)!r}).write_text(json.dumps([sys.argv[1:], sys.stdin.read(), o
         self.suggest()
         argv = json.loads(self.log.read_text())[0]
         self.assertEqual(argv[argv.index("--model") + 1], "my-model")
+
+    def test_server_stop_terminates_active_agent_group(self):
+        self.start("--edit", "--agent=codex", "--lsp")
+        late = self.home / "late"
+        self.fake(f"import time; time.sleep(.8); Path({str(late)!r}).touch()")
+        self.request("suggest", 202, json.dumps(self.payload), self.headers)
+        for _ in range(100):
+            if self.log.exists():
+                break
+            time.sleep(.02)
+        self.assertTrue(self.log.exists())
+        self.server.terminate()
+        self.server.wait(timeout=3)
+        time.sleep(1)
+        self.assertFalse(late.exists(), "agent continued after server shutdown")

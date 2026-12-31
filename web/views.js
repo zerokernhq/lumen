@@ -322,26 +322,39 @@
     const lines = text.slice(0, 1_000_000).split(/\r?\n/, 10001);
     const clipped = text.length > 1_000_000 || lines.length > 10000;
     const titles = new Map(headings(lines).map((h) => [h.line, h]));
+    const lists = [];
     let budget = 20000,
-      list,
       paragraph;
     function inline(parent, body) {
       let last = 0;
       for (const token of body.matchAll(
-        /\x60([^\x60]+)\x60|\*\*([^*]+)\*\*|~~([^~]+)~~|\*([^*]+)\*/g,
+        /\x60([^\x60]+)\x60|\*\*([^*]+)\*\*|~~([^~]+)~~|\*(?!\s)([^*]+)(?<!\s)\*|(?<!!)\[([^\[\]]{1,512})\]\((https?:\/\/[^\s()]{1,2048})\)/gi,
       )) {
         if (--budget < 0) break;
-        const tag = token[1]
-          ? "code"
-          : token[2]
-            ? "strong"
-            : token[3]
-              ? "del"
-              : "em";
-        parent.append(
-          body.slice(last, token.index),
-          node(tag, token[1] || token[2] || token[3] || token[4]),
-        );
+        parent.append(body.slice(last, token.index));
+        if (token[5]) {
+          try {
+            const url = new URL(token[6]);
+            const link = node("a", token[5]);
+            link.href = url.href;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            parent.append(link);
+          } catch {
+            parent.append(token[0]);
+          }
+        } else {
+          const tag = token[1]
+            ? "code"
+            : token[2]
+              ? "strong"
+              : token[3]
+                ? "del"
+                : "em";
+          parent.append(
+            node(tag, token[1] || token[2] || token[3] || token[4]),
+          );
+        }
         last = token.index + token[0].length;
       }
       parent.append(body.slice(last));
@@ -359,7 +372,7 @@
       const heading = titles.get(i);
       const marker = fence(row);
       const item = /^\s*([-+*]|\d+\.)\s+(.+)$/.exec(row);
-      if (!item) list = null;
+      if (!item) lists.length = 0;
       budget--;
       if (heading) {
         const title = node("h" + heading.level, undefined, i);
@@ -388,11 +401,21 @@
         i = end;
       } else if (item) {
         const tag = item[1].endsWith(".") ? "ol" : "ul";
-        if (list?.localName !== tag) {
-          list = node(tag);
+        const indent = Math.min(row.search(/\S/), 32);
+        while (lists.length && lists.at(-1).indent > indent) lists.pop();
+        if (
+          lists.at(-1)?.indent === indent &&
+          lists.at(-1).list.localName !== tag
+        )
+          lists.pop();
+        if (lists.at(-1)?.indent !== indent) {
+          const list = node(tag);
           if (tag === "ol") list.start = parseInt(item[1], 10);
-          article.append(list);
+          const parent = lists.at(-1)?.list.lastElementChild || article;
+          parent.append(list);
+          lists.push({ indent, list });
         }
+        const { list } = lists.at(-1);
         const li = node("li", undefined, i);
         const task = /^\[([ xX])\] /.exec(item[2]);
         if (task) {
@@ -407,7 +430,7 @@
       } else if (
         row.includes("|") &&
         lines[i + 1]?.includes("|") &&
-        cells(lines[i + 1]).every((cell) => /^:?-{3,}:?$/.test(cell))
+        cells(lines[i + 1]).every((cell) => /^:?-+:?$/.test(cell))
       ) {
         const wrap = node("div");
         wrap.className = "lv-table";

@@ -40,12 +40,12 @@ priv fn matching_clone(root: str, url: str) -> bool needs { std.sys.Process, std
     remote == "git@${host[0..slash]}:${host[slash + 1..host.len()]}" || remote == "ssh://git@$host"
 }
 
-priv fn has_revision(root: str, sha: str) -> bool needs { std.sys.Process, std.sys.Env } {
+priv fn has_revision(root: str, sha: str) -> bool needs { GitEnv, std.sys.Process } {
     let .Ok(id) = run_git(root, ["rev-parse", "--verify", "${sha}^{commit}"]) else { return false }
     id.trim() == sha
 }
 
-priv fn fetch_review(root: str, tips: ReviewTips) -> bool needs { std.sys.Process, std.sys.Env } {
+priv fn fetch_review(root: str, tips: ReviewTips) -> bool needs { GitEnv, std.sys.Process, std.sys.Env } {
     if has_revision(root, tips.head) && has_revision(root, tips.base) { return true }
     let windows = std.os.target() is .Windows
     let null_file = if windows { "NUL" } else { "/dev/null" }
@@ -56,7 +56,7 @@ priv fn fetch_review(root: str, tips: ReviewTips) -> bool needs { std.sys.Proces
     fetched.is_some() && has_revision(root, tips.head) && has_revision(root, tips.base)
 }
 
-priv fn clean_review(path: str, head: str, common: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } {
+priv fn clean_review(path: str, head: str, common: str) -> bool needs { GitEnv, std.sys.Process, std.sys.Fs, std.os.Libc } {
     let .Ok(dir) = try open_root(path) else { return false }
     defer std.os.DirFd.close_quiet(move dir)
     if checkout_error(path).is_some() { return false }
@@ -70,7 +70,7 @@ priv fn clean_review(path: str, head: str, common: str) -> bool needs { std.sys.
 
 // Check out the same immutable pair used to compute the diff. Never reset a
 // cached worktree, even if a different user modified it between review sessions.
-pub fn prepare_checkout(root: str, url: str) -> Result<Checkout, str> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } {
+pub fn prepare_checkout(root: str, url: str) -> Result<Checkout, str> needs { GitEnv, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } {
     if checkout_error(root).is_some() || !matching_clone(root, url) {
         return .Err("Start in a trusted clone whose origin matches the review URL.")
     }

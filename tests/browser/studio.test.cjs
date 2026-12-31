@@ -231,6 +231,60 @@ test("work in a trusted local repository", async (t) => {
         },
       );
       await t.test(
+        "read quoted Git paths only from headers and ignore mail signatures",
+        async () => {
+          await open();
+          await p.click("#gitBtn");
+          await p.getByLabel("Compare with").waitFor();
+          await p.setInputFiles("#patchInput", {
+            name: "mail.patch",
+            mimeType: "text/plain",
+            buffer: Buffer.from(
+              'diff --git "a/d\\303\\251pl.sh" "b/d\\303\\251pl.sh"\n--- "a/d\\303\\251pl.sh"\n+++ "b/d\\303\\251pl.sh"\n@@ -0,0 +1 @@\n+++ b/README.md\n-- \n2.43.0\n',
+            ),
+          });
+          await p.locator(".ld-add").waitFor();
+          assert.deepEqual(
+            await p
+              .locator(".patch-row button")
+              .evaluateAll((rows) =>
+                rows.map((row) => row.getAttribute("aria-label")),
+              ),
+            ["dépl.sh"],
+          );
+          assert.equal(await p.locator(".ld-del").count(), 0);
+        },
+      );
+      await t.test(
+        "distinguish recursive diffs and Git paths without prefixes",
+        async () => {
+          await open();
+          await p.click("#gitBtn");
+          await p.getByLabel("Compare with").waitFor();
+          const names = await p.evaluate(() =>
+            reviewPatches(
+              ["one", "two"]
+                .map(
+                  (name) =>
+                    `diff -ru old/${name} new/${name}\n--- old/${name}\tdate\n+++ new/${name}\tdate\n@@ -1 +1 @@\n-old\n+new\n`,
+                )
+                .join(""),
+            )
+              .map(patchInfo)
+              .map((part) => part.path),
+          );
+          assert.deepEqual(names, ["new/one", "new/two"]);
+          await p.setInputFiles("#patchInput", {
+            name: "bare.patch",
+            mimeType: "text/plain",
+            buffer: Buffer.from(
+              "diff --git src/app.js src/app.js\n--- src/app.js\n+++ src/app.js\n@@ -1 +1 @@\n-old\n+new\n",
+            ),
+          });
+          await p.getByLabel("Mark reviewed src/app.js").waitFor();
+        },
+      );
+      await t.test(
         "open a public merge request, retain viewed files and annotate a deletion",
         async () => {
           await open();
@@ -443,15 +497,53 @@ test("work in a trusted local repository", async (t) => {
           git("config", "user.name", "Test");
           git("config", "user.email", "test@example.invalid");
           git("add", "new note.txt");
+          fs.writeFileSync(path.join(root, "new note.txt"), "later");
           await p.click("#gitBtn");
           await btn("Review staged files").click();
           const message = p.getByLabel("Commit message");
           await message.fill("Save note");
           assert.match(await p.locator("#dialog").innerText(), /new note.txt/);
+          assert.match(await p.locator("#dialog").innerText(), /hello/);
+          assert.doesNotMatch(await p.locator("#dialog").innerText(), /later/);
           await btn("Commit locally").click();
           await message.waitFor({ state: "hidden" });
           assert.equal(git("log", "-1", "--format=%s"), "Save note\n");
           assert.equal(git("show", "HEAD:new note.txt"), "hello");
+        },
+      );
+      await t.test(
+        "warn about hidden changes in status, history and unpushed commits",
+        async () => {
+          fs.writeFileSync(path.join(root, ".hidden"), "hidden contents");
+          await open();
+          await p.click("#gitBtn");
+          await p.getByText(/changed file is hidden/).waitFor();
+          git("add", ".hidden");
+          git("commit", "-m", "Hidden change");
+          await btn("Commit history").click();
+          await p
+            .locator("#results button")
+            .filter({ hasText: "Hidden change" })
+            .click();
+          await p
+            .locator("#preview")
+            .getByText(/1 changed file is hidden/)
+            .waitFor();
+          assert.doesNotMatch(
+            await p.locator("#preview").innerText(),
+            /hidden contents|No changes/,
+          );
+          await open();
+          await p.click("#gitBtn");
+          await p.getByRole("button", { name: /Unpushed commits/ }).click();
+          await p
+            .locator("#results button")
+            .filter({ hasText: "Hidden change" })
+            .click();
+          await p
+            .locator("#results")
+            .getByText(/1 changed file is hidden/)
+            .waitFor();
         },
       );
       await t.test(

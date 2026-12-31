@@ -1,5 +1,6 @@
 import json
 import os
+import signal
 import socket
 import subprocess
 import tempfile
@@ -57,6 +58,13 @@ class Launch(unittest.TestCase):
         self.request("/api/file?path=src/example.py", 403)
         self.request("/api/projects", 403)
 
+    def test_review_subpage_and_loopback_guidance(self):
+        url = "https://github.com/example/project/pull/123"
+        self.start(url + "/files", "--no-open", "--port=0")
+        self.assertEqual(json.loads(self.request("/api/files")), [])
+        hint = self.request("/", 403, Host=f"localhost:{self.parsed.port}")
+        self.assertIn(f"127.0.0.1:{self.parsed.port}".encode(), hint)
+
     def test_relative_file_line_and_port_zero(self):
         self.start("--no-open", "--port", "0", f"src/{self.source.name}:2:5")
         self.assertEqual(parse_qs(self.parsed.query), {"path": ["src/" + self.source.name], "line": ["2"]})
@@ -90,6 +98,19 @@ class Launch(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn(b"http://127.0.0.1", result.stdout)
 
+    @unittest.skipUnless(os.name == "posix", "requires unprivileged symlinks")
+    def test_directory_link_with_trailing_separator(self):
+        link = self.root / "link"
+        link.symlink_to(self.source.parent)
+        with subprocess.Popen([BINARY, str(link) + "/", "--port=0", "--no-open"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as server:
+            try:
+                self.assertEqual(server.stdout.readline(), b"")
+                self.assertEqual(server.wait(timeout=2), 2)
+            finally:
+                if server.poll() is None:
+                    server.kill()
+
     def test_invalid_options(self):
         (self.source.parent / ".hidden").touch()
         for args in [["--port", "65536"], [".", "0", "--port", "0"], ["--no-open", "--open"],
@@ -114,3 +135,37 @@ Path(os.environ["OPEN_LOG"]).write_text(chr(10).join(sys.argv[1:]))
             time.sleep(0.02)
         self.assertEqual(log.read_text().splitlines(), [self.url])
         self.assertEqual(parse_qs(self.parsed.query)["path"], [self.source.name])
+
+    def test_noisy_browser_outlives_server(self):
+        browser = self.root / "noisy.exe"
+        log = self.root / "opened"
+        write_cli(browser, """
+import os, sys, time
+from pathlib import Path
+log = Path(os.environ["OPEN_LOG"])
+sys.stderr.write("x" * 65536)
+sys.stderr.flush()
+log.write_text("ready")
+time.sleep(.6)
+log.write_text("survived")
+""")
+        with subprocess.Popen([BINARY, self.root, "--open", "--port=0"],
+                              stdout=subprocess.PIPE, start_new_session=os.name == "posix",
+                              env={**os.environ, "BROWSER": str(browser), "OPEN_LOG": str(log)}) as server:
+            try:
+                self.assertIn(b"127.0.0.1", server.stdout.readline())
+                for _ in range(100):
+                    if log.exists():
+                        break
+                    time.sleep(0.02)
+                self.assertTrue(log.exists())
+            finally:
+                if os.name == "posix":
+                    os.killpg(server.pid, signal.SIGINT)
+                else:
+                    server.terminate()
+        for _ in range(100):
+            if log.read_text() == "survived":
+                return
+            time.sleep(0.02)
+        self.fail("browser stopped when Lumen closed")

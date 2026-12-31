@@ -111,29 +111,34 @@ pub fn open_file(root: Root, path: str) -> std.os.Fd needs { std.os.Libc } fails
     }
 }
 
-priv fn walk(dir: std.os.DirFd, prefix: str, depth: u64, mut paths: Vec<str>, mut budget: u64) needs { std.os.Libc } {
-    if depth >= 64 || budget == 0 { return }
+priv fn walk(dir: std.os.DirFd, prefix: str, depth: u64, mut paths: Vec<str>, mut budget: u64) -> bool needs { std.os.Libc } {
+    if depth >= 64 || budget == 0 { return true }
+    let omitted = false
     let entries = dir.list_dir() ?? []
     for entry in entries {
-        if budget == 0 { return }
+        if budget == 0 { return true }
         budget -= 1
         if !visible(entry.name) { continue }
         let rel = "$prefix${entry.name}"
-        if rel.len() > 4096 { continue }
+        if rel.len() > 4096 {
+            omitted = true
+            continue
+        }
         if entry.kind == .File {
             paths.push(move rel)
         } else if entry.kind == .Dir {
             let child = try dir.open_dir_at_nofollow(entry.name)
             if move child is .Ok(fd) {
                 defer std.os.DirFd.close_quiet(move fd)
-                walk(fd, "$rel/", depth + 1, mut paths, mut budget)
+                if walk(fd, "$rel/", depth + 1, mut paths, mut budget) { omitted = true }
             }
         }
     }
+    omitted
 }
 
-pub fn collect(root: Root, prefix: str, depth: u64, mut paths: Vec<str>, mut budget: u64) needs { std.os.Libc } {
-    let .Ok(dir) = try checked_root(root) else { return }
+pub fn collect(root: Root, prefix: str, depth: u64, mut paths: Vec<str>, mut budget: u64) -> bool needs { std.os.Libc } {
+    let .Ok(dir) = try checked_root(root) else { return true }
     defer std.os.DirFd.close_quiet(move dir)
     walk(dir, prefix, depth, mut paths, mut budget)
 }

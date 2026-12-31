@@ -7,7 +7,7 @@
   <a href="https://github.com/zerokernhq/lumen/actions/workflows/ci.yml"><img src="https://github.com/zerokernhq/lumen/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
   <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26"><img src="https://img.shields.io/badge/Blood-0.0.26-d65d52" alt="Blood 0.0.26"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-383b42" alt="MIT license"></a>
-  <a href="#benchmarks"><img src="https://img.shields.io/badge/Linux_x64-2.46_MB-ffcf68" alt="Linux x64 executable size 2.46 MB"></a>
+  <a href="#benchmarks"><img src="https://img.shields.io/badge/Linux_x64-2.72_MB-ffcf68" alt="Linux x64 executable size 2.72 MB"></a>
   <img src="https://img.shields.io/badge/Linux_%C2%B7_macOS_%C2%B7_Windows-383b42" alt="Linux, macOS and Windows">
 </p>
 
@@ -60,6 +60,15 @@ Lumen opens your browser on `127.0.0.1:7878` or the next free port. Use `--no-op
 
 **Read-only by default.** Other users on your machine can read visible files, including Git-ignored files. Choose a directory you trust them to see. Keep the server off public tunnels.
 
+<details>
+<summary>Upgrade or uninstall</summary>
+
+Run the installer again to upgrade. Stop Lumen first. To uninstall on Windows, remove `%LOCALAPPDATA%\Programs\Lumen` and its entry in your user PATH. On macOS or Linux, remove the `~/.local/bin/lumen` link and `~/.local/share/lumen/releases`. Keep the shell profile entry for `~/.local/bin` if other tools use it.
+
+Uninstalling leaves browser notes intact. Export them from **Notes** before clearing site data.
+
+</details>
+
 ## Read and review
 
 - **Navigate** with `Ctrl/⌘ P` for files and `Ctrl/⌘ K` to search commands. Use `Alt ←` / `Alt →` for file history and `Alt [` / `Alt ]` for tabs. On phones, open **Menu**.
@@ -71,9 +80,18 @@ Lumen opens your browser on `127.0.0.1:7878` or the next free port. Use `--no-op
 - **Inspect Git** with `lumen . --git` in a trusted checkout. Compare branches, browse history or review unpushed commits against the local tracking reference.
 
 <details>
+<summary>Find notes after an upgrade or port change</summary>
+
+Notes stay in the browser profile for the project and address, including the port. If the port changed, stop the other server and reopen the original project with its previous port, for example `lumen . --port 7878`. After upgrading from 0.1.3, use **Notes → Restore earlier notes** and check the export before restoring. Existing notes at the same location take priority.
+
+When a source file changes, verify the line before choosing **Use current line**. Export important notes before replacing a project folder.
+
+</details>
+
+<details>
 <summary>Language tools and phone access</summary>
 
-Run `lumen . --lsp` in a trusted project. Use `F12` for definitions, `Shift F12` for references and the command menu for hover, callers and diagnostics. Lumen starts the installed language server on demand, including `blood lsp` for Blood files up to 2 MiB. Set `LUMEN_LSP` to override discovery with an absolute executable path. Language servers can run project code.
+Run `lumen . --lsp` in a trusted project. Use `F12` for definitions, `Shift F12` for references and the command menu for hover, callers and diagnostics. Lumen starts the installed language server on demand, including `blood lsp` for Blood files up to 2 MiB. Set `LUMEN_LSP` to override discovery with an absolute executable path. Initialization can take up to 45 seconds. On Windows, use a native `.exe`. Language servers can run project code.
 
 To read from a phone on a trusted network or VPN, run `lumen . --share=192.168.1.10 --no-open` with your computer’s local IPv4 address. Open the entire printed link. Anyone with the key can read the directory. HTTP is unencrypted. Stop the process to revoke access. Editing, Git, agents and language servers are disabled while sharing.
 
@@ -100,9 +118,11 @@ GitHub receives inline comments. GitLab receives one grouped note identifying th
 <details>
 <summary>Editing, local commits and agent suggestions</summary>
 
-`--edit` allows any local client to write files. Add `--git` to stage changes and review the staged snapshot before committing. Local commits are unsigned, skip hooks and require a repository identity. Use Git directly if your workflow requires hooks or signing.
+`--edit` allows any local client to write files. Add `--git` to stage changes and review the staged snapshot before committing. New files on Unix start with owner-only permissions. Check the staged preview even if the file has since changed on disk.
 
-Open **Notes → Connect a coding agent** to copy the launch command for your platform.
+Lumen reads Git line-ending, attribute, ignore and identity settings. Local commits are unsigned and skip hooks. Use Git directly for signed commits, hooks, filtered files (including Git LFS), local config includes or partial clones.
+
+Open **Notes → Connect a coding agent** to copy the launch command for your platform. Windows requires a native `.exe`. Claude runs in bare mode and needs `ANTHROPIC_API_KEY` in the environment.
 
 ```sh
 LUMEN_CODEX="$(command -v codex)" lumen . --edit --agent=codex
@@ -119,6 +139,10 @@ For a trusted adapter use `--agent=custom` with an absolute `LUMEN_AGENT` path. 
 
 <details>
 <summary>File limits and large diffs</summary>
+
+The file tree excludes dot-prefixed names, `dist`, `target`, `node_modules`, `__pycache__` and links. It scans up to 150,000 entries and 64 path components. Regex search checks up to 2,000 files.
+
+Run `--git` from a trusted repository root or linked worktree. Local review flags hidden changes. Check those paths and submodules in Git before merging. Local Git output is limited to 4 MiB per command. Text diffs require UTF-8.
 
 Read UTF-8 files up to 16 MiB and edit files up to 1 MiB. Imported patches support up to 4 MiB and 2,500 files. Large diffs show 240 rows per page with direct jumps. Above 50,000 rows, Lumen skips move detection and character highlighting.
 
@@ -150,7 +174,7 @@ Time from browser navigation to the first visible line, excluding server startup
 | OpenVSCode Server 1.109.5                                           |                                                             2,812 ms |      4,811 ms |
 | code-server 4.151.0                                                 |                                                             3,840 ms |      5,211 ms |
 
-The stripped Linux x64 build is 2,462,912 bytes. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
+The stripped Linux x64 build of 0.1.4 is about 2.72 MB. Lumen and px0 were measured together. The VS Code servers were measured separately with five runs on the same fixtures. The 15.6 MiB test includes automatically confirming **Open Anyway** on both VS Code servers. The [Lumen and px0 harness](benchmarks/benchmark.cjs) disables Git, agents and LSP for px0.
 
 <details>
 <summary>More results and methodology</summary>

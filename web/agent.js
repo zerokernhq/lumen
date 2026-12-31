@@ -422,6 +422,16 @@ async function requestFix(task, payload) {
   const body = JSON.stringify(payload);
   if (new Blob([body]).size > 32768)
     throw Error("Reduce the combined note size to 32 KiB.");
+  function progress(event) {
+    task.progress = event.done
+      ? "Checking sources"
+      : event.bytes
+        ? "Receiving suggestion · " + formatCount(event.bytes) + " B"
+        : event.started
+          ? provider + " is reviewing"
+          : "Queued";
+    if (task.status) task.status.textContent = task.progress;
+  }
   let response = await post(payload);
   let watch = true;
   while (response.status === 202) {
@@ -430,6 +440,11 @@ async function requestFix(task, payload) {
     if (!watch) await new Promise((done) => setTimeout(done, 500));
     response = await post({ token }, watch);
     watch = false;
+    if (response.status === 202 && response.headers.has("X-Agent-Bytes"))
+      progress({
+        bytes: Number(response.headers.get("X-Agent-Bytes")),
+        started: response.headers.get("X-Agent-Started") === "true",
+      });
     if (response.headers.get("Content-Type")?.startsWith("text/event-stream")) {
       try {
         const reader = response.body
@@ -445,14 +460,7 @@ async function requestFix(task, payload) {
           for (const frame of frames) {
             if (!frame.startsWith("data:")) continue;
             const event = JSON.parse(frame.slice(5));
-            task.progress = event.done
-              ? "Checking sources"
-              : event.bytes
-                ? "Receiving suggestion · " + formatCount(event.bytes) + " B"
-                : event.started
-                  ? provider + " is reviewing"
-                  : "Queued";
-            if (task.status) task.status.textContent = task.progress;
+            progress(event);
           }
         }
       } catch (error) {

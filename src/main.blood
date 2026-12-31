@@ -108,7 +108,23 @@ priv fn file_response(dir: Root, req: http.Request) -> http.Response needs { std
 
 priv struct ProjectMode { lsp: bool, git: bool, edit: bool, pull: str, agent: str, review_only: bool, public_review: bool, workbench: bool }
 
-priv fn scoped_response(root: Root, scope: str, req: http.Request, mode: ProjectMode, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>, symbols: std.sync.Channel<SymbolJob>, status: std.sync.Shared<std.sync.Mutex<SymbolState>>) -> http.Response needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } fails { std.sys.IoError } {
+// A filesystem can recycle a directory inode immediately after deletion.
+priv fn workspace_id(fd: std.os.DirFd, info: std.sys.Stat) -> str needs { std.os.Libc } {
+    let id = "${info.dev}-${info.inode}-${info.inode_hi}"
+    if std.os.target() is .Linux {
+        let st = std.os.zero_statx()
+        if (try fd.statx_self(std.os.STATX_BTIME, mut st)).is_ok() && (st.mask & std.os.STATX_BTIME) != 0 {
+            return "$id-${st.btime_sec}-${st.btime_nsec}"
+        }
+    } else if std.os.target() is .MacOs {
+        if (try fd.borrow().fstat()) is .Ok(st) && std.sys.stat_birth(st) is .Some(birth) {
+            return "$id-${birth.sec}-${birth.nsec}"
+        }
+    }
+    id
+}
+
+priv fn scoped_response(root: Root, scope: str, respond: |Root, str| -> http.Response from { respond }) -> http.Response needs { std.os.Libc } fails { std.sys.IoError } {
     let .Ok(query) = try http.parse_query<FileQuery>(scope) else { return http.Response.status(404) }
     if !allowed(query.path) { return http.Response.status(404) }
     let fd = parent_dir(root, "${query.path}/_")?
@@ -116,12 +132,12 @@ priv fn scoped_response(root: Root, scope: str, req: http.Request, mode: Project
     let info = root_info(fd)?
     if info.file_id().is_none() { return http.Response.status(404) }
     let project = Root { path: root_path("${root.path}/${query.path}", fd), id: info.file_id() }
-    project_response(project, "${info.dev}-${info.inode}-${info.inode_hi}", req, mode, jobs, pending, symbols, status)
+    respond(project, workspace_id(fd, info))
 }
 
-priv fn project_response(root: Root, workspace: str, req: http.Request, mode: ProjectMode, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>, symbols: std.sync.Channel<SymbolJob>, status: std.sync.Shared<std.sync.Mutex<SymbolState>>) -> http.Response needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } {
+priv fn project_response(root: Root, workspace: str, req: http.Request, mode: ProjectMode, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>, symbols: std.sync.Channel<SymbolJob>, status: std.sync.Shared<std.sync.Mutex<SymbolState>>) -> http.Response needs { GitEnv, WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } {
     if mode.review_only && req.route_id != 1 { return http.Response.status(403) }
-    if req.route_id == 12 || req.route_id == 13 || req.route_id == 20 {
+    if req.route_id == 12 || req.route_id == 20 {
         let fallback = if mode.workbench || req.route_id == 20 { "" } else { workspace.clone() }
         if (req.header("X-Workspace") ?? fallback) != workspace { return http.Response.status(409) }
     }
@@ -129,7 +145,7 @@ priv fn project_response(root: Root, workspace: str, req: http.Request, mode: Pr
         1 => {
             let paths: Vec<str> = []
             let budget: u64 = 150000
-            if !mode.review_only { collect(root, "", 0, mut paths, mut budget) }
+            let omitted = !mode.review_only && collect(root, "", 0, mut paths, mut budget)
             http.Response.json(200, paths)
                 .with_header("X-Workspace", workspace)
                 .with_header("X-Pull", mode.pull)
@@ -137,16 +153,15 @@ priv fn project_response(root: Root, workspace: str, req: http.Request, mode: Pr
                 .with_header("X-Public-Review", if mode.public_review { "true" } else { "false" })
                 .with_header("X-Agent", mode.agent)
                 .with_header("X-Edit", if mode.edit { "true" } else { "false" })
-                .with_header("X-Index-Limit", if budget == 0 { "true" } else { "false" })
+                .with_header("X-Index-Limit", if omitted || budget == 0 { "true" } else { "false" })
                 .with_header("X-Git", if mode.git { "true" } else { "false" })
         }
         2 => file_response(root, req)
         3 => file_response(root, req)
         4 => file_response(root, req)
-        5 => if mode.git && root_matches(root) { git_response(root.path, req) } else { http.Response.status(403) }
+        5 | 13 => if mode.git { local_git(root, workspace, mode.workbench, req) } else { http.Response.status(403) }
         8 => file_response(root, req)
         12 => save_response(root, req)
-        13 => if mode.git && root_matches(root) { stage_response(root.path, req) } else { http.Response.status(403) }
         16 => search_response(root, req)
         20 => suggest(root, req, jobs, pending) ?? http.Response.text(404, "Source unavailable")
         21 => http.Response.json(200, project_names(root) ?? [])
@@ -157,14 +172,70 @@ priv fn project_response(root: Root, workspace: str, req: http.Request, mode: Pr
     }
 }
 
-priv layer Reader(root: Root, host: str, access: str, workspace: str, git: bool, edit: bool, pull: str, patch: str, review_title: str, review_head: str, agent: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>, symbols: std.sync.Channel<SymbolJob>, status: std.sync.Shared<std.sync.Mutex<SymbolState>>, lsp: bool, review_only: bool, public_review: bool, workbench: bool): http.App needs { WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } {
+priv fn rejected(req: http.Request, host: str, access: str, edit: bool, lsp: bool, agent: str, workbench: bool) -> Option<http.Response> {
+    if access.is_empty() && (req.header("Host") ?? "").starts_with("localhost:") {
+        return .Some(http.Response.text(403, "Open http://$host/ using the address printed by Lumen."))
+    }
+    if (req.header("Host") ?? "") != host || (req.header("Origin") ?? "http://$host") != "http://$host" ||
+        (req.header("Sec-Fetch-Site") ?? "") == "cross-site" {
+        return .Some(http.Response.status(403))
+    }
+    if !access.is_empty() && !shared_request(req, access) { return .Some(http.Response.text(401, "Open the private link from the Lumen terminal.")) }
+    if http.unmatched_response(req) is .Some(answer) { return .Some(move answer) }
+    if req.route_id == 30 && (!lsp || (req.header("Origin") ?? "") != "http://$host" || (req.header("X-Lumen") ?? "") != "1") {
+        return .Some(http.Response.status(403))
+    }
+    if req.route_id == 20 && (agent.is_empty() || (req.header("X-Agent") ?? "") != agent) { return .Some(http.Response.status(403)) }
+    if req.route_id == 12 || req.route_id == 13 || req.route_id == 20 {
+        if !edit || (req.header("Origin") ?? "") != "http://$host" || (req.header("X-Lumen") ?? "") != "1" {
+            return .Some(http.Response.status(403))
+        }
+    }
+    let scope = req.header("X-Lumen-Project") ?? ""
+    if !workbench && (!scope.is_empty() || req.route_id == 21) { return .Some(http.Response.status(403)) }
+    .None
+}
+
+priv layer GitWorker(root: Root, host: str, workspace: str, edit: bool, workbench: bool): http.WorkerHandler needs { GitEnv, std.sys.Process, std.sys.Fs, std.os.Libc } {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if rejected(req, host, "", edit, false, "", workbench) is .Some(error) { return .Reply(move error) }
+        let response = git_request(root, workspace, workbench, req) ?? http.Response.status(404)
+        .Reply(response.with_header("Cache-Control", "no-store").with_header("X-Content-Type-Options", "nosniff")
+            .with_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"))
+    }
+}
+
+priv fn git_request(root: Root, workspace: str, workbench: bool, req: http.Request) -> http.Response needs { GitEnv, std.sys.Process, std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let scope = req.header("X-Lumen-Project") ?? ""
+    if scope.is_empty() { return local_git(root, workspace, workbench, req) }
+    scoped_response(root, scope, |project: Root, id: str| -> http.Response {
+        local_git(project, id, workbench, req)
+    })?
+}
+
+priv fn local_git(root: Root, workspace: str, workbench: bool, req: http.Request) -> http.Response needs { GitEnv, std.sys.Process, std.sys.Fs, std.os.Libc } {
+    if !root_matches(root) { return http.Response.status(403) }
+    if req.route_id == 5 { return git_response(root.path, req) }
+    if req.route_id != 13 { return http.Response.status(403) }
+    if (req.header("X-Workspace") ?? if workbench { "" } else { workspace.clone() }) != workspace { return http.Response.status(409) }
+    stage_response(root.path, req)
+}
+
+priv layer GitTicks(signals: std.sys.SignalWatcher): http.Ticker needs { std.sys.Signals } {
+    fn on_tick(_now: u64) -> http.TickAction {
+        if (std.sys.Signals.try_recv(signals) ?? .None).is_some() { return .Stop }
+        .Continue
+    }
+}
+
+priv layer Reader(root: Root, host: str, access: str, workspace: str, git: bool, edit: bool, pull: str, patch: str, review_title: str, review_head: str, agent: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>, symbols: std.sync.Channel<SymbolJob>, status: std.sync.Shared<std.sync.Mutex<SymbolState>>, lsp: bool, review_only: bool, public_review: bool, workbench: bool): http.App needs { GitEnv, std.sys.Env, WinEdit, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, "/api/files", 1)?
         b.add(.Get, "/api/file", 2)?
         b.add(.Get, "/api/image", 3)?
         b.add(.Get, "/api/stamp", 4)?
-        b.add(.Get, "/api/git", 5)?
+        b.add_with_plan(.Get, "/api/git", 5, if git { .Worker {} } else { .Buffer {} })?
         b.add(.Get, "/views.js", 6)?
         b.add(.Get, "/views.css", 7)?
         b.add(.Get, "/api/search-file", 8)?
@@ -172,7 +243,7 @@ priv layer Reader(root: Root, host: str, access: str, workspace: str, git: bool,
         b.add(.Get, "/diff.js", 10)?
         b.add(.Get, "/diff.css", 11)?
         b.add(.Post, "/api/save", 12)?
-        b.add(.Post, "/api/stage", 13)?
+        b.add_with_plan(.Post, "/api/stage", 13, if git { .Worker {} } else { .Buffer {} })?
         b.add(.Get, "/actions.js", 14)?
         b.add(.Get, "/review.js", 15)?
         b.add(.Post, "/api/search", 16)?
@@ -189,23 +260,8 @@ priv layer Reader(root: Root, host: str, access: str, workspace: str, git: bool,
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        if (req.header("Host") ?? "") != host || (req.header("Origin") ?? "http://$host") != "http://$host" ||
-            (req.header("Sec-Fetch-Site") ?? "") == "cross-site" {
-            return http.Response.status(403)
-        }
-        if !access.is_empty() && !shared_request(req, access) { return http.Response.text(401, "Open the private link from the Lumen terminal.") }
-        if http.unmatched_response(req) is .Some(answer) { return answer }
-        if req.route_id == 30 && (!lsp || (req.header("Origin") ?? "") != "http://$host" || (req.header("X-Lumen") ?? "") != "1") {
-            return http.Response.status(403)
-        }
-        if req.route_id == 20 && (agent.is_empty() || (req.header("X-Agent") ?? "") != agent) { return http.Response.status(403) }
-        if req.route_id == 12 || req.route_id == 13 || req.route_id == 20 {
-            if !edit || (req.header("Origin") ?? "") != "http://$host" || (req.header("X-Lumen") ?? "") != "1" {
-                return http.Response.status(403)
-            }
-        }
+        if rejected(req, host, access, edit, lsp, agent, workbench) is .Some(error) { return error }
         let scope = req.header("X-Lumen-Project") ?? ""
-        if !workbench && (!scope.is_empty() || req.route_id == 21) { return http.Response.status(403) }
         let mode = ProjectMode { lsp: lsp, git: git, edit: edit, pull: pull.clone(), agent: agent.clone(), review_only: review_only, public_review: public_review, workbench: workbench }
         let response = match req.route_id {
             6 => http.Response.ok(views_js()).with_content_type("text/javascript; charset=utf-8")
@@ -238,7 +294,9 @@ priv layer Reader(root: Root, host: str, access: str, workspace: str, git: bool,
             _ => if scope.is_empty() {
                 project_response(root, workspace, req, mode, jobs, pending, symbols, status)
             } else {
-                scoped_response(root, scope, req, mode, jobs, pending, symbols, status) ?? http.Response.status(404)
+                scoped_response(root, scope, |project: Root, id: str| -> http.Response {
+                    project_response(project, id, req, mode, jobs, pending, symbols, status)
+                }) ?? http.Response.status(404)
             }
         }
         let hash = script_hash()
@@ -249,10 +307,11 @@ priv layer Reader(root: Root, host: str, access: str, workspace: str, git: bool,
 }
 
 pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, std.os.Libc, WinEdit, std.Unsafe, std.tasks.Tasks = std.tasks.PoolTasks } {
+    let env = provide { std.sys.SystemEnv } { git_environment() }
+    provide { std.sys.Host, std.os.Libc, WinEdit, std.Unsafe, std.tasks.Tasks = std.tasks.PoolTasks, GitConfig(env) } {
         let first = std.sys.Env.arg(0) ?? ""
         if first == "--version" || first == "-v" {
-            std.sys.Stdio.write_out("lumen 0.1.3\n")?
+            std.sys.Stdio.write_out("lumen 0.1.4\n")?
             return 0
         }
         if first == "--help" || first == "-h" {
@@ -285,7 +344,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         }
         let program = agent_program(agent)
         if !agent.is_empty() && (!edit || program.is_empty()) {
-            std.sys.Stdio.eprintln("--agent requires --edit and an absolute path to the trusted executable in LUMEN_CODEX, LUMEN_CLAUDE or LUMEN_AGENT")
+            std.sys.Stdio.eprintln("--agent requires --edit and an absolute path to the trusted executable (.exe on Windows) in LUMEN_CODEX, LUMEN_CLAUDE or LUMEN_AGENT")
             return 2
         }
         if edit && !editing_supported() {
@@ -330,7 +389,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         let status = std.sync.Shared.new_mutex<SymbolState>(idle_symbols())
         defer std.sync.Shared.release_mutex<SymbolState>(move status)
         let directory = Root { path: root_path(root, fd), id: info.file_id() }
-        let workspace = "${info.dev}-${info.inode}-${info.inode_hi}"
+        let workspace = workspace_id(fd, info)
         let address = if options.share.is_empty() { "127.0.0.1" } else { options.share }
         let .Some(ip) = private_address(address) else { return 2 }
         let access = if options.share.is_empty() { "" } else {
@@ -338,50 +397,82 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
             std.sys.Stdio.eprintln("Private read-only link. HTTP is unencrypted. Use a trusted private network or VPN only.")
             token.text()
         }
-        let listener = listen_local(options.port, ip)?
+        let .Ok(listener) = try listen_local(options.port, ip) else {
+            std.sys.Stdio.eprintln("Cannot listen on $address. Check that the address belongs to an active network interface and the port is available.")
+            return 2
+        }
         defer std.sys.Net.close(move listener) ?? ()
         let port = std.sys.Net.local_port(listener)?
         let host = "$address:$port"
         let fragment = if access.is_empty() { "" } else { "#access=$access" }
         let url = "http://$host/$query$fragment"
         std.sys.Stdio.write_out("$url\n")?
-        provide { Reader(directory, host, access, workspace, git, edit, pull, patch, title, review_head, agent, jobs, pending, symbols, status, options.lsp, review_only, options.public_review, options.workbench) } {
+        provide { Reader(directory, host, access, workspace, git, edit, pull, patch, title, review_head, agent, jobs, pending, symbols, status, options.lsp, review_only, options.public_review, options.workbench), GitWorker(directory, host, workspace, edit, options.workbench) } {
+            if !git && !options.browser && !options.lsp && agent.is_empty() {
+                http.serve_on(listener, http.ServeOptions {}, { _ => .Continue })?
+                return 0
+            }
+            // Install signal masks before spawning workers so shutdown cancels child I/O.
+            let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
+            defer signals.close() ?? ()
             if options.browser && browser_command(url) is .Some(command) {
                 scope {
                     let opener = fork { open_browser(command) }
-                    let result: Option<()> = try run_server(listener, agent, program, jobs, pending, symbols, status, options.lsp)
-                    std.tasks.Task.join_ok<()>(move opener)
+                    let result: Option<()> = try run_server(listener, signals, git, agent, program, jobs, pending, symbols, status, options.lsp)
+                    std.tasks.Task.cancel(move opener)
                     if result.is_none() { fail std.sys.io(.Invalid, "HTTP server") }
                 }
-            } else { run_server(listener, agent, program, jobs, pending, symbols, status, options.lsp)? }
+            } else { run_server(listener, signals, git, agent, program, jobs, pending, symbols, status, options.lsp)? }
         }
     }
     0
 }
 
-priv fn run_server(listener: std.os.Fd, agent: str, program: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>, symbols: std.sync.Channel<SymbolJob>, status: std.sync.Shared<std.sync.Mutex<SymbolState>>, lsp: bool) needs { http.App, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
-    if !lsp { serve_reader(listener, agent, program, jobs, pending)? }
+priv fn run_server(listener: std.os.Fd, signals: std.sys.SignalWatcher, git: bool, agent: str, program: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>, symbols: std.sync.Channel<SymbolJob>, status: std.sync.Shared<std.sync.Mutex<SymbolState>>, lsp: bool) needs { http.App, http.WorkerHandler, std.sys.Signals, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
+    if !lsp { serve_reader(listener, signals, git, agent, program, jobs, pending)? }
     else {
         scope {
             let worker = fork { lsp_loop(symbols, status) }
-            let result: Option<()> = try serve_reader(listener, agent, program, jobs, pending)
+            let result: Option<()> = try serve_reader(listener, signals, git, agent, program, jobs, pending)
             symbols.close()
-            std.tasks.Task.join_ok<()>(move worker)
+            std.tasks.Task.cancel(move worker)
             if result.is_none() { fail std.sys.io(.Invalid, "HTTP server") }
         }
     }
 }
 
-priv fn serve_reader(listener: std.os.Fd, agent: str, program: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>) needs { http.App, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
+priv fn serve_reader(listener: std.os.Fd, signals: std.sys.SignalWatcher, git: bool, agent: str, program: str, jobs: std.sync.Channel<Job>, pending: std.sync.Shared<std.sync.Mutex<Pending>>) needs { http.App, http.WorkerHandler, std.sys.Signals, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
     if agent.is_empty() {
-        http.serve_on(listener, http.ServeOptions {}, { _ => .Continue })?
+        if git { return serve_git(listener, signals)? }
+        http.serve_on_signals(listener, signals, http.ServeOptions { drain_ms: 0 }, { _ => .Continue })?
     } else {
+        let cmd = agent_config(agent, program)
         scope {
-            let cmd = agent_config(agent, program)
             let worker = fork { agent_loop(cmd, jobs, pending) }
-            let result: Option<()> = try agent_server(listener, pending)
+            // The Git worker uses the exchange reactor. Agent progress also supports polling.
+            let result: Option<()> = if git { try serve_git(listener, signals) } else { try agent_server(listener, signals, pending) }
             jobs.close()
-            std.tasks.Task.join_ok<()>(move worker)
+            std.tasks.Task.cancel(move worker)
+            if result.is_none() { fail std.sys.io(.Invalid, "HTTP server") }
+        }
+    }
+}
+
+
+priv fn serve_git(listener: std.os.Fd, signals: std.sys.SignalWatcher) needs { http.App, http.WorkerHandler, std.sys.Signals, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    // One worker serializes index operations without blocking the HTTP reactor.
+    let config = http.WorkerConfig { workers: 1, offload: http.OffloadOptions { max_in_flight: 8 } }
+    let .Ok(pool) = try http.WorkerPool.new(config) else { fail std.sys.io(.Invalid, "Git worker") }
+    defer pool.release()
+    provide { http.SseHub.None } {
+        scope {
+            let worker = fork { pool.run() }
+            defer pool.close()
+            let result: Option<()> = provide { http.WorkerLane.FromPool(pool), http.Exchange.FromApp, GitTicks(signals), http.PipeLane.None } {
+                try http.serve_exchange_on(listener, http.ServeOptions { tick_ms: .Some(100), drain_ms: 0 })
+            }
+            pool.close()
+            worker.join_ok()
             if result.is_none() { fail std.sys.io(.Invalid, "HTTP server") }
         }
     }

@@ -3,14 +3,16 @@ namespace lumen
 // Confirmed operations on trusted checkouts intentionally use user Git
 // configuration, hooks and credentials. Reader queries stay isolated.
 pub fn network_git(root: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Env } {
-    git_process(root, args, std.sys.Env.var("GIT_ALLOW_PROTOCOL") ?? "https:ssh:file")
+    let .Some(cmd) = git_process(root, args, std.sys.Env.var("GIT_ALLOW_PROTOCOL") ?? "https:ssh:file") else { return .None }
+    remote_output(cmd)
 }
 
 pub fn trusted_fetch(root: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Env } {
-    git_process(root, args, "https:ssh")
+    let .Some(cmd) = git_process(root, args, "https:ssh") else { return .None }
+    remote_output(cmd)
 }
 
-priv fn git_process(root: str, args: Vec<str>, protocols: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+priv fn git_process(root: str, args: Vec<str>, protocols: str) -> Option<std.sys.Command> needs { std.sys.Env } {
     let windows = std.os.target() is .Windows
     let binary = std.sys.Env.var("LUMEN_GIT") ?? if windows { "C:/Program Files/Git/cmd/git.exe" } else { "/usr/bin/git" }
     if !std.path.is_abs_in(std.path.host_flavor(), binary) { return .None }
@@ -32,12 +34,12 @@ priv fn git_process(root: str, args: Vec<str>, protocols: str) -> Option<str> ne
     }
     cmd.env = .Some(move env)
     cmd.timeout_ns = 90_000_000_000
-    remote_output(cmd)
+    .Some(move cmd)
 }
 
 priv struct GitPlan { summary: str, args: Vec<str> }
 
-priv fn push_plan(root: str, branch: str, head: str) -> Option<GitPlan> needs { std.sys.Process, std.sys.Env } {
+priv fn push_plan(root: str, branch: str, head: str) -> Option<GitPlan> needs { GitEnv, std.sys.Process, std.sys.Env } {
     let .Ok(name) = run_git(root, ["config", "--get", "branch.$branch.remote"]) else { return .None }
     let .Ok(tracking) = run_git(root, ["config", "--get-all", "branch.$branch.merge"]) else { return .None }
     let remote = name.trim()
@@ -56,7 +58,7 @@ priv fn push_plan(root: str, branch: str, head: str) -> Option<GitPlan> needs { 
     })
 }
 
-priv fn rebase_plan(root: str, request: RemoteAction, branch: str, head: str) -> Option<GitPlan> needs { std.sys.Process, std.sys.Env } {
+priv fn rebase_plan(root: str, request: RemoteAction, branch: str, head: str) -> Option<GitPlan> needs { GitEnv, std.sys.Process } {
     let base = request.arg
     if !valid_ref(base) { return .None }
     let .Ok(status) = run_git(root, ["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none"]) else { return .None }
@@ -71,7 +73,7 @@ priv fn rebase_plan(root: str, request: RemoteAction, branch: str, head: str) ->
 }
 
 pub fn remote_git(request: RemoteAction) -> u8
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    needs { GitEnv, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let .Ok(root) = try std.sys.Fs.resolve(request.target) else { return 2 }
     if commit_in_progress(root) {
         std.sys.Stdio.eprintln("Choose a Git checkout without an operation in progress.")
@@ -92,8 +94,22 @@ pub fn remote_git(request: RemoteAction) -> u8
     }
     let decision = remote_confirm("Checkout: ${std.json.encode(root)}\n${plan.summary}", request.confirm)?
     if decision != 1 { return decision }
-    if network_git(root, plan.args).is_none() {
-        std.sys.Stdio.eprintln("Operation failed or timed out. Check Git status and the remote before retrying. For conflicts, use git rebase --continue or --abort.")
+    let protocols = std.sys.Env.var("GIT_ALLOW_PROTOCOL") ?? "https:ssh:file"
+    let .Some(cmd) = git_process(root, plan.args, protocols) else { return 2 }
+    let .Ok(result) = try std.sys.run_bytes(cmd, 1048576) else {
+        std.sys.Stdio.eprintln("Could not run Git. Check Git status and the remote before retrying.")
+        return 1
+    }
+    if result.status != .Code(0) || result.timed_out || result.truncated {
+        // Git diagnostics can contain credentials, remote messages and terminal control bytes.
+        let error = std.text.from_utf8(result.stderr) ?? ""
+        let reason = if result.timed_out { "Git timed out. Verify the remote and local status before retrying." }
+            else if error.contains("non-fast-forward") || error.contains("fetch first") { "Push rejected (non-fast-forward). Fetch and review upstream changes first." }
+            else if error.contains("Authentication failed") || error.contains("Permission denied") { "Git authentication failed. Check credentials and repository access." }
+            else if error.contains("could not apply") || error.contains("CONFLICT") { "Rebase conflict. Check git status, then use git rebase --continue or --abort." }
+            else if error.contains("remote rejected") { "The remote rejected the push. Check branch rules and permissions." }
+            else { "Git could not confirm completion. Check Git status and the remote before retrying." }
+        std.sys.Stdio.eprintln(reason)
         return 1
     }
     std.sys.Stdio.write_out("Git operation completed.\n")?

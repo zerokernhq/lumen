@@ -23,6 +23,7 @@ window.workspaceSearch = function (container, paths, openFile) {
         .map((s) => s.trim())
         .filter(Boolean)
         .map((s) => {
+          s = s.replace(/\/+$/, "");
           const prefix = s.includes("/") ? "" : "(?:.*/)?";
           const source = s
             .split(/(\*\*\/|\*\*|\*|\?)/)
@@ -34,7 +35,7 @@ window.workspaceSearch = function (container, paths, openFile) {
               return escape(part);
             })
             .join("");
-          return prefix + source;
+          return prefix + source + (/[?*]/.test(s) ? "" : "(?:/.*)?");
         });
       return new RegExp("^(?:" + patterns.join("|") + ")$");
     }
@@ -61,9 +62,9 @@ window.workspaceSearch = function (container, paths, openFile) {
       const label = found === 1 ? "match" : "matches";
       const note = skipped ? " · " + skipped + " skipped" : "";
       const message =
-        found +
-        " " +
-        label +
+        (done && stopped && !found
+          ? "Incomplete search"
+          : found + " " + label) +
         " · " +
         examined +
         (examined === 1 ? " file" : " files") +

@@ -68,7 +68,7 @@ class Intelligence(unittest.TestCase):
     def query(self, operation):
         data, _ = self.request("/api/lsp", dict(self.payload, op=operation), 202)
         ticket = json.loads(data)
-        for _ in range(200):
+        for _ in range(500):
             time.sleep(0.04)
             conn = HTTPConnection("127.0.0.1", urlsplit(self.origin).port, timeout=2)
             try:
@@ -110,18 +110,20 @@ class Intelligence(unittest.TestCase):
         self.assertIn("main", str(self.query("incomingCalls")["result"]))
         self.assertTrue(self.query("diagnostics")["published"])
 
-    def test_idle_launch_split_frames_and_server_reuse(self):
+    def fake_server(self):
         script = self.root / "stub.exe"
         write_cli(script, r'''
-import json,sys,pathlib
+import json,sys,pathlib,time
 with open("started","a") as f:
     f.write("x")
+if pathlib.Path("slow").exists(): time.sleep(13)
 def emit(msg):
     data = json.dumps({"jsonrpc":"2.0", **msg}, ensure_ascii=False).encode()
     sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(data) + data[:-5])
     sys.stdout.buffer.flush()
     sys.stdout.buffer.write(data[-5:])
     sys.stdout.buffer.flush()
+current = None
 while True:
     header = sys.stdin.buffer.readline()
     if not header: break
@@ -129,19 +131,46 @@ while True:
     sys.stdin.buffer.readline()
     message=json.loads(sys.stdin.buffer.read(n))
     method=message["method"]
+    if method=="textDocument/didClose":
+        assert current == message["params"]["textDocument"]["uri"]
+        current = None
     if method=="textDocument/didOpen":
+        assert current is None
         doc=message["params"]["textDocument"]
-        assert doc["text"].startswith("int inc")
-        emit({"method":"textDocument/publishDiagnostics", "params":{"uri":doc["uri"], "diagnostics":[{"message":"check","range":{"start":{"line":1}}}]}})
+        current=doc["uri"]
+        if current.endswith("/main.c"):
+            assert doc["text"].startswith("int inc")
+            emit({"method":"textDocument/publishDiagnostics", "params":{"uri":current, "diagnostics":[{"message":"check","range":{"start":{"line":1}}}]}})
+        else:
+            assert current.endswith("/other.c") and doc["text"].startswith("int dec")
+    if method=="textDocument/hover":
+        assert current == message["params"]["textDocument"]["uri"]
     if "id" in message:
         result={"capabilities":{}} if method=="initialize" else {"contents":"âβé"}
         emit({"result":result, "id":message["id"]})
 ''')
         self.start("--lsp", LUMEN_LSP=str(script))
         self.assertFalse((self.root / "started").exists())
+
+    def test_idle_launch_split_frames_and_server_reuse(self):
+        self.fake_server()
         for _ in range(2):
             data = self.query("hover")
             self.assertEqual(data["result"]["contents"], "âβé")
             self.assertEqual(data["diagnostics"][0]["message"], "check")
             self.assertTrue(data["root"].endswith("/"))
+        self.assertEqual((self.root / "started").read_text(), "x")
+
+    def test_switch_files_in_one_session(self):
+        if os.environ.get("TEST_SLOW_LSP"):
+            (self.root / "slow").touch()
+        self.fake_server()
+        self.assertEqual(self.query("hover")["result"]["contents"], "âβé")
+        (self.root / "other.c").write_text(self.source.read_text().replace("inc", "dec"))
+        _, headers = self.request("/api/file?path=other.c")
+        self.payload.update(path="other.c", revision=headers["X-Revision"])
+        result = self.query("hover")
+        self.assertEqual(result["result"]["contents"], "âβé")
+        self.assertEqual(result["diagnostics"], [])
+        self.assertFalse(result["published"])
         self.assertEqual((self.root / "started").read_text(), "x")

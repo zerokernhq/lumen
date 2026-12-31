@@ -71,3 +71,37 @@ class Projects(unittest.TestCase):
         self.start()
         self.request("/api/projects", expected=403)
         self.request("/api/files", "one", 403)
+
+    def test_notice_when_index_cannot_include_deep_files(self):
+        folder = self.root.joinpath(*["d"] * 64)
+        folder.mkdir(parents=True)
+        (folder / "deep").write_text("deep")
+        self.start()
+        files, headers = self.request("/api/files")
+        self.assertIn("one/file.txt", json.loads(files))
+        self.assertEqual(headers.get("X-Index-Limit"), "true")
+
+    @unittest.skipIf(os.name == "nt", "POSIX shell stand-in")
+    def test_file_reads_during_git(self):
+        import time
+        script = self.root / "slow"
+        script.write_text('#!/bin/sh\necho yes > waiting\n/bin/sleep 1.5\nexit 1\n')
+        script.chmod(0o755)
+        (self.root / ".git").mkdir()
+        with subprocess.Popen(["./lumen", self.root, str(self.port), "--git"],
+                              stdout=subprocess.PIPE, env={**os.environ, "LUMEN_GIT": str(script)}) as server:
+            try:
+                self.assertIn(self.origin.encode(), server.stdout.readline())
+                conn = HTTPConnection("127.0.0.1", self.port, timeout=6)
+                self.addCleanup(conn.close)
+                conn.request("GET", "/api/git?op=status")
+                for _ in range(150):
+                    if (self.root / "waiting").exists():
+                        break
+                    time.sleep(0.02)
+                self.assertTrue((self.root / "waiting").exists())
+                started = time.monotonic()
+                self.assertEqual(self.request("/api/file?path=one/file.txt")[0], b"one")
+                self.assertLess(time.monotonic() - started, 1)
+            finally:
+                server.terminate()

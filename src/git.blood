@@ -1,5 +1,23 @@
 namespace lumen
 
+// Workers cannot read a live process environment. Capture only Git's inputs.
+pub shareable service GitEnv {
+    fn var(key: str) -> Option<str>
+}
+
+pub layer GitConfig(values: Map<str, str>): GitEnv {
+    fn var(key: str) -> Option<str> { values.lookup(key) }
+}
+
+pub fn git_environment() -> Map<str, str> needs { std.sys.Env } {
+    let values = Map.new<str, str>()
+    for key in ["LUMEN_GIT", "SystemRoot", "HOME", "USERPROFILE", "XDG_CONFIG_HOME",
+                "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_GLOBAL"] {
+        if std.sys.Env.var(key) is .Some(value) { values.insert(key.clone(), move value) }
+    }
+    move values
+}
+
 @derive(http.Query)
 priv struct GitQuery { op: str, path: Option<str>, base: Option<str> }
 
@@ -7,12 +25,12 @@ priv struct GitQuery { op: str, path: Option<str>, base: Option<str> }
 pub struct Change { path: str, status: str, staged: bool, unstaged: bool }
 
 @derive(std.Json)
-pub struct GitStatus { branch: str, upstream: str, ahead: u64, files: Vec<Change> }
+pub struct GitStatus { branch: str, upstream: str, ahead: u64, hidden: u64, files: Vec<Change> }
 
 // Porcelain v1 with -z and --no-renames gives one unquoted path per record.
 // The two status columns distinguish index changes from working tree changes.
 pub fn parse_status(text: str) -> GitStatus {
-    let result = GitStatus { branch: "", upstream: "", ahead: 0, files: [] }
+    let result = GitStatus { branch: "", upstream: "", ahead: 0, hidden: 0, files: [] }
     for row in text.split("\0") {
         if row.starts_with("## ") {
             let branch = row[3..row.len()]
@@ -38,19 +56,51 @@ pub fn parse_status(text: str) -> GitStatus {
                     staged: !conflict && row.byte(0) != ' ' && row.byte(0) != '?',
                     unstaged: !conflict && row.byte(1) != ' '
                 })
-            }
+            } else { result.hidden += 1 }
         }
     }
     result
 }
 
-priv fn git(root: str, args: Vec<str>) -> Result<std.sys.BytesOutput, http.Response> needs { std.sys.Process, std.sys.Env } {
-    git_limited(root, args, 1024 * 1024, 2_000_000_000)
+priv fn git(root: str, args: Vec<str>) -> Result<std.sys.BytesOutput, http.Response> needs { GitEnv, std.sys.Process } {
+    git_limited(root, args, 4 * 1024 * 1024, 10_000_000_000)
 }
 
-pub fn git_limited(root: str, args: Vec<str>, limit: u64, timeout: u64) -> Result<std.sys.BytesOutput, http.Response> needs { std.sys.Process, std.sys.Env } {
+// Ask Git to resolve precedence, conditional includes and platform defaults.
+// Only carry data settings into the isolated process, never hooks or drivers.
+priv fn git_settings(command: std.sys.Command, mut env: Vec<str>) -> bool needs { GitEnv, std.sys.Process } {
+    let probe = command.clone()
+    probe.args.push("config")
+    probe.args.push("--includes")
+    probe.args.push("--null")
+    probe.args.push("--get-regexp")
+    probe.args.push("^(core\\.(autocrlf|eol|safecrlf|excludesfile|attributesfile)|user\\.(name|email)|commit\\.gpgsign)$")
+    let config = env.clone()
+    for key in ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_GLOBAL"] {
+        if GitEnv.var(key) is .Some(value) { config.push("$key=$value") }
+    }
+    probe.env = .Some(move config)
+    let .Ok(answer) = try std.sys.run_bytes(probe, 16384) else { return false }
+    if answer.timed_out || answer.truncated { return false }
+    if answer.status == .Code(1) { return true }
+    if answer.status != .Code(0) { return false }
+    let .Ok(text) = try std.text.from_utf8(answer.stdout) else { return false }
+    let count: u64 = 0
+    for pair in text.split("\0") {
+        if pair.is_empty() { continue }
+        let split = pair.find("\n") ?? pair.len()
+        let value = if split == pair.len() { "true" } else { pair[split + 1..pair.len()].clone() }
+        env.push("GIT_CONFIG_KEY_${count}=${pair[0..split]}")
+        env.push("GIT_CONFIG_VALUE_${count}=$value")
+        count += 1
+    }
+    env.push("GIT_CONFIG_COUNT=$count")
+    true
+}
+
+pub fn git_limited(root: str, args: Vec<str>, limit: u64, timeout: u64) -> Result<std.sys.BytesOutput, http.Response> needs { GitEnv, std.sys.Process } {
     let windows = std.os.target() is .Windows
-    let binary = std.sys.Env.var("LUMEN_GIT") ?? if windows { "C:/Program Files/Git/cmd/git.exe" } else { "/usr/bin/git" }
+    let binary = GitEnv.var("LUMEN_GIT") ?? if windows { "C:/Program Files/Git/cmd/git.exe" } else { "/usr/bin/git" }
     if !std.path.is_abs_in(std.path.host_flavor(), binary) {
         return .Err(http.Response.text(409, "LUMEN_GIT must be an absolute path"))
     }
@@ -62,15 +112,13 @@ pub fn git_limited(root: str, args: Vec<str>, limit: u64, timeout: u64) -> Resul
         "-c", "core.fsmonitor=false", "-c", "core.hooksPath=$null_file", "-c", "core.untrackedCache=false",
         "-c", "color.ui=false", "-c", "log.showSignature=false", "-c", "diff.submodule=short"
     ]
-    // worktree add invokes Git's own update-ref and reset subprocesses.
-    let plumbing = args.len() > 0 && args[0] == "worktree"
-    for arg in args { cmd.args.push(arg.clone()) }
+    let op = args.get_cloned(0) ?? ""
     let env: Vec<str> = [
         "LC_ALL=C", "GIT_TERMINAL_PROMPT=0",
-        "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=$null_file", "GIT_ATTR_NOSYSTEM=1",
         "GIT_ALLOW_PROTOCOL=", "GIT_NO_REPLACE_OBJECTS=1"
     ]
-    if plumbing {
+    // worktree add invokes Git's own update-ref and reset subprocesses.
+    if op == "worktree" {
         let bin = std.path.parent_in(std.path.host_flavor(), binary) ?? "/nonexistent"
         env.push("PATH=$bin")
     } else {
@@ -78,24 +126,34 @@ pub fn git_limited(root: str, args: Vec<str>, limit: u64, timeout: u64) -> Resul
         env.push("GIT_EXEC_PATH=/nonexistent")
     }
     if windows {
-        let system_root = std.sys.Env.var("SystemRoot") ?? "C:/Windows"
+        let system_root = GitEnv.var("SystemRoot") ?? "C:/Windows"
         env.push("SystemRoot=$system_root")
     }
-    cmd.env = .Some(move env)
     cmd.timeout_ns = timeout
+    if op == "status" || op == "diff" || op == "add" || op == "check-attr" || op == "worktree" ||
+        (op == "-c" && args.contains("commit-tree")) || (op == "config" && args.contains("commit.gpgSign")) {
+        for key in ["HOME", "USERPROFILE", "XDG_CONFIG_HOME"] {
+            if GitEnv.var(key) is .Some(value) { env.push("$key=$value") }
+        }
+        if !git_settings(cmd, mut env) { return .Err(http.Response.text(409, "Cannot read Git settings. Check your Git configuration.")) }
+    }
+    env.push("GIT_CONFIG_NOSYSTEM=1")
+    env.push("GIT_CONFIG_GLOBAL=$null_file")
+    for arg in args { cmd.args.push(arg.clone()) }
+    cmd.env = .Some(move env)
     let result = try std.sys.run_bytes(cmd, limit)
     if result is .Err(error) && error.kind == .TimedOut { return .Err(http.Response.text(504, "Git operation timed out")) }
     let .Ok(answer) = move result else { return .Err(http.Response.text(503, "Git unavailable")) }
     if answer.timed_out { return .Err(http.Response.text(504, "Git operation timed out")) }
-    if answer.truncated { return .Err(http.Response.text(413, "Git output exceeds 1 MiB")) }
+    if answer.truncated { return .Err(http.Response.text(413, "Git output exceeds $limit bytes")) }
     .Ok(move answer)
 }
 
 pub fn valid_ref(name: str) -> bool {
-    if name.is_empty() || name.len() > 128 || name.starts_with("-") || name.contains("..") || name.ends_with(".") { return false }
+    if name.is_empty() || name.len() > 128 || name.starts_with("-") || name.contains("..") || name == "@" || name.ends_with(".") { return false }
     for c in name.chars() {
         if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { continue }
-        if c != '-' && c != '_' && c != '.' && c != '/' { return false }
+        if c != '-' && c != '_' && c != '.' && c != '/' && c != '@' && c != '+' && c != '#' && c < 128 { return false }
     }
     for part in name.split("/") {
         if part.is_empty() || part.starts_with(".") || part.ends_with(".lock") { return false }
@@ -105,14 +163,14 @@ pub fn valid_ref(name: str) -> bool {
 
 // --name-status -z emits alternating status and path fields when renames are off.
 pub fn parse_comparison(base: str, text: str) -> GitStatus {
-    let result = GitStatus { branch: base.clone(), upstream: "", ahead: 0, files: [] }
+    let result = GitStatus { branch: base.clone(), upstream: "", ahead: 0, hidden: 0, files: [] }
     let fields = text.split("\0")
     let i: u64 = 0
     while i + 1 < fields.len() {
         let path = fields[i + 1]
         if allowed(path) {
             result.files.push(Change { path: path.clone(), status: fields[i].clone(), staged: false, unstaged: false })
-        }
+        } else { result.hidden += 1 }
         i += 2
     }
     result
@@ -197,32 +255,33 @@ priv fn linked_checkout(path: str, meta: std.sys.Stat) -> bool needs { std.sys.F
 
 // A clean filter may run implicitly even during git status. Only inspect
 // ordinary local checkouts, with no inherited Git config or configured drivers.
-pub fn checkout_error(root: str) -> Option<http.Response> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let unsupported = http.Response.text(409, "Git unavailable or unsupported checkout")
+pub fn checkout_error(root: str) -> Option<http.Response> needs { GitEnv, std.sys.Fs, std.sys.Process } {
+    let unsupported = http.Response.text(409, "Start Lumen at the root of a Git checkout or linked worktree.")
     let .Ok(meta) = try std.sys.Fs.stat("$root/.git") else { return .Some(unsupported) }
     if meta.kind != .Dir && !(meta.kind == .File && linked_checkout("$root/.git", meta)) { return .Some(unsupported) }
     let result = git(root, ["config", "--includes", "--name-only", "--get-regexp", "^(filter|include|includeif)\\.|^extensions\\.partialclone$"])
     match move result {
         .Err(error) => .Some(error)
-        .Ok(config) => if config.status == .Code(1) { .None } else { .Some(unsupported) }
+        .Ok(config) => if config.status == .Code(1) { .None } else { .Some(http.Response.text(409, "Use Git directly for local filters, config includes or partial clones.")) }
     }
 }
 
-pub fn run_git(root: str, args: Vec<str>) -> Result<str, http.Response> needs { std.sys.Process, std.sys.Env } {
+pub fn run_git(root: str, args: Vec<str>) -> Result<str, http.Response> needs { GitEnv, std.sys.Process } {
     let result = git(root, args)
     let answer = match move result { .Ok(data) => data, .Err(error) => { return .Err(error) } }
     if answer.status != .Code(0) { return .Err(http.Response.text(409, "Git operation failed for this selection")) }
-    let .Ok(content) = try std.text.from_utf8(answer.stdout) else { return .Err(http.Response.text(415, "Git output is not UTF-8")) }
+    let .Ok(content) = try std.text.from_utf8(answer.stdout) else { return .Err(http.Response.text(415, "Git output is not UTF-8. Review this change in Git.")) }
     .Ok(move content)
 }
 
-pub fn git_response(root: str, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+pub fn git_response(root: str, req: http.Request) -> http.Response needs { GitEnv, std.sys.Fs, std.sys.Process } {
     let raw = std.text.from_utf8_slice(req.query()) ?? ""
     let .Ok(query) = try http.parse_query<GitQuery>(raw) else { return http.Response.status(400) }
     let base = query.base ?? if query.op == "diff" { "HEAD" } else { "" }
     let args = git_args(query.op, query.path ?? "", base)
     if args.is_empty() { return http.Response.status(400) }
     if checkout_error(root) is .Some(error) { return error }
+    let hidden: u64 = 0
     // Literal Git pathspecs can still expand a directory. Never expose a subtree
     // through a file request, including hidden files below a visible directory.
     if query.op == "diff" || query.op == "reviewDiff" || query.op == "commit" {
@@ -235,8 +294,11 @@ pub fn git_response(root: str, req: http.Request) -> http.Response needs { std.s
         if query.op != "commit" {
             if changes.files.len() != 1 || changes.files[0].path != (query.path ?? "") ||
                 files.len() != changes.files[0].path.len() + 3 { return http.Response.status(400) }
-        } else {
-            if changes.files.is_empty() { return http.Response.ok("") }
+        } else if changes.hidden > 0 {
+            // With no hidden paths the whole immutable commit is safe and needs
+            // no path arguments, even if thousands of files changed.
+            hidden = changes.hidden
+            if changes.files.is_empty() { return http.Response.ok("").with_header("X-Lumen-Hidden", "$hidden") }
             let size: u64 = 0
             for file in changes.files {
                 size += file.path.len() + 3
@@ -246,11 +308,9 @@ pub fn git_response(root: str, req: http.Request) -> http.Response needs { std.s
             }
             // A file replaced by a directory could select hidden descendants.
             // For mixed commits verify the filtered selection before reading it.
-            if size != files.len() {
-                let selected_result = run_git(root, names)
-                let selected = match move selected_result { .Ok(value) => value, .Err(error) => { return error } }
-                if selected.len() != size { return http.Response.text(409, "Patch contains a hidden subtree") }
-            }
+            let selected_result = run_git(root, names)
+            let selected = match move selected_result { .Ok(value) => value, .Err(error) => { return error } }
+            if selected.len() != size { return http.Response.text(409, "Patch contains a hidden subtree") }
         }
     }
     let result = run_git(root, args)
@@ -258,6 +318,7 @@ pub fn git_response(root: str, req: http.Request) -> http.Response needs { std.s
     if query.op == "status" { return http.Response.json(200, parse_status(content)) }
     if query.op == "commits" || query.op == "ahead" { return http.Response.json(200, parse_commits(content)) }
     if query.op == "compare" || query.op == "review" { return http.Response.json(200, parse_comparison(base, content)) }
+    if hidden > 0 { return http.Response.ok(move content).with_header("X-Lumen-Hidden", "$hidden") }
     http.Response.ok(move content)
 }
 
@@ -284,7 +345,7 @@ priv fn stageable(root: str, path: str, tracked: bool) -> bool needs { std.sys.F
 }
 
 @derive(std.Json)
-priv struct CommitReview { branch: str, head: str, tree: str, files: Vec<Change> }
+priv struct CommitReview { branch: str, head: str, tree: str, files: Vec<Change>, patch: str }
 
 @derive(std.Json)
 priv struct CommitRequest { branch: str, head: str, tree: str, message: str }
@@ -295,7 +356,7 @@ priv fn ordinary_mode(mode: str) -> bool {
 
 // Validate the entire staged snapshot. Filtering paths here would let a
 // hidden entry, link or submodule slip into a commit without being reviewed.
-priv fn staged_files(root: str, head: str, tree: str) -> Option<Vec<Change>> needs { std.sys.Process, std.sys.Env } {
+priv fn staged_files(root: str, head: str, tree: str) -> Option<Vec<Change>> needs { GitEnv, std.sys.Process } {
     let .Ok(raw) = run_git(root, ["diff-tree", "-r", "--raw", "-z", "--no-commit-id",
         "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
         head.clone(), tree.clone(), "--"]) else { return .None }
@@ -313,7 +374,7 @@ priv fn staged_files(root: str, head: str, tree: str) -> Option<Vec<Change>> nee
     .Some(move files)
 }
 
-pub fn commit_in_progress(root: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+pub fn commit_in_progress(root: str) -> bool needs { GitEnv, std.sys.Fs, std.sys.Process } {
     let .Ok(raw) = run_git(root, ["rev-parse", "--absolute-git-dir"]) else { return true }
     let dir = raw.trim()
     for name in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG"] {
@@ -324,7 +385,7 @@ pub fn commit_in_progress(root: str) -> bool needs { std.sys.Fs, std.sys.Process
     false
 }
 
-priv fn commit_response(root: str, req: http.Request, preview: bool) -> http.Response needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+priv fn commit_response(root: str, req: http.Request, preview: bool) -> http.Response needs { GitEnv, std.sys.Fs, std.sys.Process } {
     if (req.header("X-Workspace") ?? "").is_empty() { return http.Response.status(403) }
     if checkout_error(root) is .Some(error) { return error }
     let .Ok(signing) = run_git(root, ["config", "--bool", "--default=false", "commit.gpgSign"]) else { return http.Response.status(409) }
@@ -343,7 +404,12 @@ priv fn commit_response(root: str, req: http.Request, preview: bool) -> http.Res
         return http.Response.text(409, "Only visible, regular files can be committed here. Review the index in Git.")
     }
     if files.is_empty() { return http.Response.text(409, "No staged changes.") }
-    if preview { return http.Response.json(200, CommitReview { branch, head, tree, files: move files }) }
+    if preview {
+        let result = run_git(root, ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
+            head.clone(), tree.clone(), "--"])
+        let patch = match move result { .Ok(value) => value, .Err(error) => { return error } }
+        return http.Response.json(200, CommitReview { branch, head, tree, files: move files, patch: move patch })
+    }
     if (req.header("Content-Type") ?? "").ascii_lower_str() != "application/json" { return http.Response.status(415) }
     if req.body_bytes().len() > 32768 { return http.Response.status(413) }
     let raw = std.text.from_utf8_slice(req.body_bytes()) ?? ""
@@ -358,7 +424,7 @@ priv fn commit_response(root: str, req: http.Request, preview: bool) -> http.Res
     // The final compare-and-swap also rejects a concurrently moved branch tip.
     let .Ok(created) = run_git(root, ["-c", "user.useConfigOnly=true", "commit-tree", tree.clone(),
         "-p", head.clone(), "--no-gpg-sign", "-m", message]) else {
-        return http.Response.text(409, "Cannot commit. Set user.name and user.email locally in this repository.")
+        return http.Response.text(409, "Cannot commit. Set user.name and user.email in your Git configuration.")
     }
     let id = created.trim()
     if !full_id(id) { return http.Response.status(409) }
@@ -369,7 +435,7 @@ priv fn commit_response(root: str, req: http.Request, preview: bool) -> http.Res
     http.Response.ok(move id)
 }
 
-pub fn stage_response(root: str, req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+pub fn stage_response(root: str, req: http.Request) -> http.Response needs { GitEnv, std.sys.Fs, std.sys.Process } {
     let raw = std.text.from_utf8_slice(req.query()) ?? ""
     let .Ok(query) = try http.parse_query<GitQuery>(raw) else { return http.Response.status(400) }
     if query.op == "preview" || query.op == "commit" {
@@ -397,6 +463,21 @@ pub fn stage_response(root: str, req: http.Request) -> http.Response needs { std
         }
     }
     if !stageable(root, path, tracked) { return http.Response.text(400, "Choose a single visible file up to 16 MiB") }
+    if query.op == "stage" {
+        // Disabled filters (including LFS) would stage raw bytes. Use --all
+        // because a driver named "unspecified" looks like an absent attribute.
+        let .Ok(attrs) = run_git(root, ["check-attr", "-z", "--all", "--", path.clone()]) else {
+            return http.Response.text(409, "Cannot verify Git attributes. Stage this file in Git.")
+        }
+        let fields = attrs.split("\0")
+        let i: u64 = 1
+        while i < fields.len() {
+            if fields[i] == "filter" {
+                return http.Response.text(409, "This file has a filter attribute. Stage it in Git to preserve the intended content.")
+            }
+            i += 3
+        }
+    }
     if run_git(root, args) is .Err(error) { return error }
     http.Response.ok("ok")
 }

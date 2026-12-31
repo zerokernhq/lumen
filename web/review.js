@@ -8,6 +8,11 @@ async function git(op, path, ref = "") {
   if (ref) params.set("base", ref);
   const response = await localAPI("/api/git?" + params);
   if (!response.ok) throw Error((await response.text()) || "Git unavailable");
+  if (op === "commit")
+    return {
+      text: await response.text(),
+      hidden: Number(response.headers.get("X-Lumen-Hidden")),
+    };
   return ["status", "compare", "review", "commits", "ahead"].includes(op)
     ? response.json()
     : response.text();
@@ -17,7 +22,8 @@ async function inspectGit(op, path, commit = "") {
     seq = ++inspection;
   try {
     const isPatch = op === "diff" || op === "reviewDiff" || op === "commit";
-    const text = await git(op, path, commit || (isPatch ? comparison : ""));
+    const data = await git(op, path, commit || (isPatch ? comparison : ""));
+    const text = op === "commit" ? data.text : data;
     if (isPatch) {
       styles("diff");
       await load("diff");
@@ -35,12 +41,17 @@ async function inspectGit(op, path, commit = "") {
     $("previewBtn").textContent = "Source";
     $("bar").hidden = true;
     if (isPatch) {
+      if (data.hidden && !text.trim()) {
+        target.append(element("p", hiddenMessage(data.hidden)));
+        return;
+      }
       window.renderDiff(
         target,
         text,
         path || commit.slice(0, 12),
         op === "commit" ? null : (line) => openFile(path, line, true),
       );
+      if (data.hidden) target.prepend(element("p", hiddenMessage(data.hidden)));
     } else {
       const pre = element("pre", "", "diff");
       pre.textContent = text.split("\n", 10000).join("\n");
@@ -281,10 +292,12 @@ async function reviewChanges() {
           status.branch +
           " · " +
           changes.size +
-          " changes",
+          (status.hidden ? " visible changes" : " changes"),
       ),
       label,
     );
+    if (status.hidden)
+      results.append(element("p", hiddenMessage(status.hidden)));
     const list = status.files;
     if (editable && !comparison && list.some((f) => f.staged)) {
       const review = button("Review staged files", async () => {
@@ -304,9 +317,13 @@ async function reviewChanges() {
         }
         review.disabled = true;
         try {
-          const { files, branch, head, tree } = await (
+          const { files, branch, head, tree, patch } = await (
             await post("preview")
           ).json();
+          if (!patch)
+            throw Error("No staged diff available. Review the index in Git.");
+          styles("diff");
+          await load("diff");
           if (
             gitRequest !== token ||
             mode !== "gitBtn" ||
@@ -320,6 +337,11 @@ async function reviewChanges() {
             files.map((f) => f.status + "  " + f.path).join("\n"),
             "agentHint",
           );
+          const staged = element("div", "", "stagedDiff");
+          staged.tabIndex = 0;
+          staged.setAttribute("role", "region");
+          staged.setAttribute("aria-label", "Staged diff");
+          window.renderDiff(staged, patch, "Staged changes", null);
           const info = element(
             "p",
             "Only staged changes will be committed. Local only, unsigned, without hooks.",
@@ -358,6 +380,7 @@ async function reviewChanges() {
           message.oninput = () => (submit.disabled = !message.value.trim());
           body.append(
             paths,
+            staged,
             message,
             info,
             error,
@@ -461,19 +484,115 @@ async function openInitialReview() {
 $("pullBtn").onclick = () =>
   openInitialReview().catch((error) => notify(error.message));
 
+// Git quotes non-ASCII bytes as octal escapes. Decode bytes together so a
+// multi-byte filename cannot be mistaken for a sequence of Latin-1 characters.
+function patchName(raw) {
+  if (raw.length > 16384) throw Error("Patch filename too long");
+  if (!raw.startsWith('"')) return raw;
+  if (!raw.endsWith('"')) throw Error("Incomplete quoted Git path");
+  const escapes = {
+    a: 7,
+    b: 8,
+    t: 9,
+    n: 10,
+    v: 11,
+    f: 12,
+    r: 13,
+    '"': 34,
+    "\\": 92,
+  };
+  const bytes = [];
+  const encoder = new TextEncoder();
+  for (const part of raw.slice(1, -1).match(/\\[0-3][0-7]{2}|\\.|[^\\]+/g) ||
+    []) {
+    if (part[0] !== "\\") bytes.push(...encoder.encode(part));
+    else if (part.length === 4) bytes.push(parseInt(part.slice(1), 8));
+    else if (Object.hasOwn(escapes, part[1])) bytes.push(escapes[part[1]]);
+    else throw Error("Unsupported quoted Git path");
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(
+    Uint8Array.from(bytes),
+  );
+}
+function patchInfo(patch, index) {
+  const start = patch.search(/^@@ -/m);
+  const header = start < 0 ? patch : patch.slice(0, start);
+  const before = patchName(/^--- ([^\t\r\n]+)/m.exec(header)?.[1] || "");
+  const after = patchName(/^\+\+\+ ([^\t\r\n]+)/m.exec(header)?.[1] || "");
+  const git = header.startsWith("diff --git ");
+  let path = after && after !== "/dev/null" ? after : before;
+  if (
+    git &&
+    (before.startsWith("a/") || before === "/dev/null") &&
+    (after.startsWith("b/") || after === "/dev/null")
+  )
+    path = path.slice(2);
+  if (!path && git) {
+    // Rename-only, empty and binary patches have no ---/+++ pair.
+    const rename = /^(?:rename|copy) to (.+)$/m.exec(header);
+    const pair =
+      /^diff --git ("(?:[^"\\]|\\.)*"|\S+) ("(?:[^"\\]|\\.)*"|\S+)$/m.exec(
+        header,
+      );
+    if (rename) path = patchName(rename[1]);
+    else if (pair) {
+      path = patchName(pair[2]);
+      if (patchName(pair[1]).startsWith("a/") && path.startsWith("b/"))
+        path = path.slice(2);
+    } else path = /^diff --git a\/(.+) b\/\1$/m.exec(header)?.[1];
+  }
+  let add = 0,
+    del = 0;
+  if (start >= 0)
+    for (const line of patch.slice(start).split("\n")) {
+      if (line[0] === "+") add++;
+      else if (line[0] === "-") del++;
+    }
+  return { path: path || "Patch " + (index + 1), add, del };
+}
+function reviewPatches(text) {
+  const git = /^diff --git /m.test(text);
+  const parts = text.split(git ? /^(?=diff --git )/m : /^(?=diff -\S+ )/m);
+  return parts
+    .filter((part) => part.startsWith("diff --git ") || /^@@ -/m.test(part))
+    .map((part) => {
+      // A format-patch signature is outside the final hunk. A real removed
+      // "-- " line is prefixed by an additional minus in a unified diff.
+      return part.replace(/^-- \r?\n\d+\.\d+[^\n]*\n*$/m, (match, offset) =>
+        offset + match.length === part.length ? "" : match,
+      );
+    });
+}
+function hiddenMessage(n) {
+  return (
+    n +
+    (n === 1 ? " changed file is hidden" : " changed files are hidden") +
+    ". Review in Git for the full diff."
+  );
+}
+
 async function openPatch(label, readPatch, detailsRequest, localCommit) {
   const token = (gitRequest = {}),
     selected = request;
   inspection++;
   const finish = busy();
   try {
-    const text = await readPatch();
+    const data = await readPatch();
+    const text = localCommit ? data.text : data;
+    if (localCommit && data.hidden && !text.trim()) {
+      if (gitRequest === token && mode === "gitBtn")
+        results.replaceChildren(
+          button("Back to commits", () =>
+            commits(true, "", localCommit.tracking),
+          ),
+          element("p", hiddenMessage(data.hidden)),
+        );
+      return;
+    }
     if (!text.trim()) return notify("This review has no file changes");
     if (!/^diff --git |^@@ -/m.test(text) || text.includes("\0"))
       throw Error("Select a UTF-8 unified diff");
-    const patches = text
-      .split(/^(?=diff --git )/m)
-      .filter((part) => part.startsWith("diff --git ") || /^@@ -/m.test(part));
+    const patches = reviewPatches(text);
     if (patches.length > 2500) throw Error("Limit the patch to 2,500 files");
     styles("diff");
     const [, fingerprint] = await Promise.all([
@@ -495,22 +614,7 @@ async function openPatch(label, readPatch, detailsRequest, localCommit) {
     const saved = fingerprint ? read(key, {}) : {};
     const checked = new Set(saved.checked || []);
     let active = saved.active || 0;
-    const paths = patches.map((patch, i) => {
-      const path =
-        (/^\+\+\+ b\/(.+)$/m.exec(patch) ||
-          /^--- a\/(.+)$/m.exec(patch) ||
-          /^diff --git .+ b\/(.+)$/m.exec(patch))?.[1]?.trim() ||
-        "Patch " + (i + 1);
-      let add = 0,
-        del = 0,
-        body = false;
-      for (const line of patch.split("\n")) {
-        if (line.startsWith("@@ ")) body = true;
-        else if (body && line[0] === "+") add++;
-        else if (body && line[0] === "-") del++;
-      }
-      return { path, add, del };
-    });
+    const paths = patches.map(patchInfo);
     const list = document.createDocumentFragment();
     const count = element("output", "");
     const meter = document.createElement("progress");
@@ -642,12 +746,18 @@ async function openPatch(label, readPatch, detailsRequest, localCommit) {
     );
     const summary = element("div", "", "progressLabel");
     summary.append(count, next);
+    if (localCommit && data.hidden)
+      list.append(element("p", hiddenMessage(data.hidden)));
     list.append(summary, meter, filterFiles);
     function persist() {
       count.textContent = checked.size + " of " + paths.length + " reviewed";
       meter.value = checked.size;
       next.disabled = checked.size === paths.length;
-      if (next.disabled) next.lastChild.textContent = "All reviewed";
+      if (next.disabled)
+        next.lastChild.textContent =
+          localCommit && data.hidden
+            ? "Visible files reviewed"
+            : "All reviewed";
       else next.lastChild.textContent = "Next unreviewed";
       if (fingerprint) write(key, { checked: [...checked], active });
     }
@@ -889,7 +999,7 @@ $("linkBtn").onclick = () => {
   link.oninput = () => {
     if (details.hidden) return;
     // Only interpolate simple forge paths. Drop query strings, fragments and credentials.
-    const url = link.value.trim().split(/[?#]/, 1)[0].replace(/\/$/, "");
+    const url = reviewLink(link.value);
     const pr = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(
       url,
     );
@@ -940,8 +1050,18 @@ $("linkBtn").onclick = () => {
   };
 };
 
+function reviewLink(value) {
+  return value
+    .trim()
+    .split(/[?#]/, 1)[0]
+    .replace(/\/$/, "")
+    .replace(
+      /(\/(?:pull|merge_requests)\/[1-9]\d*)\/(?:files|commits|diffs)$/,
+      "$1",
+    );
+}
 async function openReviewURL(value, signal, onReady) {
-  const url = value.trim().split(/[?#]/, 1)[0].replace(/\/$/, "");
+  const url = reviewLink(value);
   const selected = request,
     startMode = mode;
   const check = await localAPI("/api/review-url?url=" + encode(url), {
