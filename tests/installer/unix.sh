@@ -19,7 +19,7 @@ test ! -e "$HOME/.local/bin/lumen"
 test "$(cat "$profile")" = '# existing settings'
 
 # Serve a real release ZIP at the expected URL without relying on GitHub CLI.
-version=v0.1.3
+version=v0.1.4
 asset="lumen-$platform.zip"
 url="https://github.com/zerokernhq/lumen/releases/download/$version/$asset"
 if [ "$#" -eq 1 ]; then
@@ -79,10 +79,10 @@ grep -q '^# existing settings$' "$profile"
 mkdir "$root/another project"
 (
     cd "$root/another project"
-    "$SHELL" -ic 'test "$(command -v lumen)" = "$HOME/.local/bin/lumen" && test "$(lumen --version)" = "lumen 0.1.3"'
+    "$SHELL" -ic 'test "$(command -v lumen)" = "$HOME/.local/bin/lumen" && test "$(lumen --version)" = "lumen 0.1.4"'
 )
 if install_public "$root/bad.zip"; then exit 1; fi
-test "$("$HOME/.local/bin/lumen" --version)" = "lumen 0.1.3"
+test "$("$HOME/.local/bin/lumen" --version)" = "lumen 0.1.4"
 cmp "$profile" "$root/first"
 
 # Preserve unrelated binaries, even with a valid archive available.
